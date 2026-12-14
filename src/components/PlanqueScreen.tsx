@@ -1,0 +1,179 @@
+import { ArrowRight, KeyRound, Mic, TrainFront } from 'lucide-react'
+import { useState } from 'react'
+import { SCENE_1_CONFIG, SCENE_1_MUNITIONS } from '../data/scenarios'
+import type { PlayMode } from '../types/game'
+
+interface PlanqueScreenProps {
+  hasApiKey: boolean
+  playMode: PlayMode
+  savedScarsCount: number
+  onChangePlayMode: (mode: PlayMode) => void
+  onOpenApiModal: () => void
+  onEnterArena: () => void
+}
+
+export function PlanqueScreen({
+  hasApiKey,
+  playMode,
+  savedScarsCount,
+  onChangePlayMode,
+  onOpenApiModal,
+  onEnterArena,
+}: PlanqueScreenProps) {
+  const [selectedChunkId, setSelectedChunkId] = useState<string | null>(null)
+
+  return (
+    <main className="relative z-10 flex h-full flex-col justify-between px-4 pt-3.5 pb-4">
+      {/* Top Header: Station Timestamp + Discreet API Key Trigger */}
+      <header className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
+            {SCENE_1_CONFIG.timeCode}
+          </span>
+          <span className="text-slate-600">/</span>
+          <span className="font-mono text-[11px] tracking-[0.18em] text-slate-400 uppercase">
+            {SCENE_1_CONFIG.location}
+          </span>
+        </div>
+
+        <button
+          id="btn-open-api-modal"
+          type="button"
+          onClick={onOpenApiModal}
+          aria-label={hasApiKey ? 'Clé API Gemini configurée' : 'Configurer la clé API Gemini'}
+          title={hasApiKey ? 'Clé API Gemini active' : 'Clé API Gemini requise'}
+          className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span
+            className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
+              hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
+            }`}
+          />
+        </button>
+      </header>
+
+      {/* Scrollable Center: Narrative Brief + 5 Munitions Cards */}
+      <div className="noir-scroll my-2 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+        <section aria-labelledby="planque-scene-heading">
+          <div className="flex items-baseline justify-between">
+            <h1
+              id="planque-scene-heading"
+              className="text-xl font-bold tracking-tight text-slate-50"
+            >
+              {SCENE_1_CONFIG.title}
+            </h1>
+            {savedScarsCount > 0 && (
+              <span className="font-mono text-[10px] tracking-wider text-slate-500 uppercase">
+                {savedScarsCount} {savedScarsCount > 1 ? 'cicatrices' : 'cicatrice'}
+              </span>
+            )}
+          </div>
+
+          {/* 3-line max narrative brief */}
+          <p className="mt-1 line-clamp-3 text-[12.5px] leading-snug text-slate-300/90">
+            {SCENE_1_CONFIG.briefLines.join(' ')}
+          </p>
+        </section>
+
+        {/* 5 Munitions (Chunks A1) */}
+        <section aria-label="Munitions tactiques A1" className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] font-medium tracking-[0.16em] text-slate-400 uppercase">
+              La Planque · 5 Munitions A1
+            </span>
+            <span className="font-mono text-[10px] text-slate-500">Mémoriser avant impact</span>
+          </div>
+
+          <div className="space-y-1.5">
+            {SCENE_1_MUNITIONS.map((item, idx) => {
+              const isSelected = selectedChunkId === item.id
+              return (
+                <button
+                  key={item.id}
+                  id={`munition-card-${item.id}`}
+                  type="button"
+                  onClick={() => setSelectedChunkId(isSelected ? null : item.id)}
+                  className={`noir-glass group w-full rounded-xl px-3 py-2 text-left transition-all duration-150 ${
+                    isSelected
+                      ? 'bg-white/[0.08] ring-1 ring-sky-400/35'
+                      : 'hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9.5px] font-medium tracking-wider text-sky-300/85 uppercase">
+                      [{item.tacticalTagFr}]
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-600">0{idx + 1}</span>
+                  </div>
+                  <p className="mt-0.5 text-[13.5px] leading-tight font-semibold tracking-tight text-slate-100">
+                    {item.chunkDe}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-tight text-slate-400">
+                    {item.meaningFr}
+                  </p>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Bottom Controls: Mode Switch [ Vocal | Furtif (Métro) ] + CTA */}
+      <footer className="space-y-2.5 pt-0.5">
+        <div>
+          <div
+            role="group"
+            aria-label="Mode d'infiltration"
+            className="noir-glass grid grid-cols-2 rounded-xl p-1"
+          >
+            <button
+              id="switch-mode-vocal"
+              type="button"
+              onClick={() => onChangePlayMode('vocal')}
+              aria-pressed={playMode === 'vocal'}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-all ${
+                playMode === 'vocal'
+                  ? 'bg-white/12 text-slate-100 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>Vocal</span>
+            </button>
+            <button
+              id="switch-mode-stealth"
+              type="button"
+              onClick={() => onChangePlayMode('stealth')}
+              aria-pressed={playMode === 'stealth'}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-all ${
+                playMode === 'stealth'
+                  ? 'bg-white/12 text-slate-100 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <TrainFront className="h-3.5 w-3.5" />
+              <span>Furtif (Métro)</span>
+            </button>
+          </div>
+
+          {playMode === 'vocal' && (
+            <p className="mt-1.5 text-center font-mono text-[10.5px] text-amber-300/85">
+              Canal micro prévu à l’Étape 3 · Bascule Furtif active sur le quai
+            </p>
+          )}
+        </div>
+
+        <button
+          id="btn-enter-arena"
+          type="button"
+          onClick={onEnterArena}
+          className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-slate-100 py-3.5 text-sm font-bold tracking-wide text-slate-950 transition-all hover:bg-white active:scale-[0.99]"
+        >
+          <span>ENTRER SUR LE QUAI</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </footer>
+    </main>
+  )
+}

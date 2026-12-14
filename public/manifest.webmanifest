@@ -1,0 +1,20 @@
+{
+  "name": "23:42 — GLEIS 7",
+  "short_name": "GLEIS 7",
+  "description": "Simulation de survie linguistique sous pression en ambiance Néo-Noir (Allemand A1/A2).",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0A0A0F",
+  "theme_color": "#0A0A0F",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

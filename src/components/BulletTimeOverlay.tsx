@@ -1,0 +1,113 @@
+import type { LLMTurnResponse } from '../types/game'
+
+interface BulletTimeOverlayProps {
+  isOpen: boolean
+  turnData: LLMTurnResponse
+}
+
+function renderHighlightedDialogue(dialogueDe: string, pivotWord: string) {
+  const cleanPivot = pivotWord.trim().replace(/[.,!?;:"„“”]+$/g, '')
+  if (!cleanPivot) {
+    return <span>{dialogueDe}</span>
+  }
+
+  const escaped = cleanPivot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const regex = new RegExp(`(${escaped})`, 'gi')
+  const parts = dialogueDe.split(regex)
+
+  if (parts.length === 1) {
+    return <span>{dialogueDe}</span>
+  }
+
+  return (
+    <>
+      {parts.map((part, idx) =>
+        part.toLowerCase() === cleanPivot.toLowerCase() ? (
+          <mark
+            key={idx}
+            className="rounded-md bg-amber-400/20 px-1.5 py-0.5 font-semibold text-amber-200 ring-1 ring-amber-400/35"
+          >
+            {part}
+          </mark>
+        ) : (
+          <span key={idx}>{part}</span>
+        ),
+      )}
+    </>
+  )
+}
+
+export function BulletTimeOverlay({ isOpen, turnData }: BulletTimeOverlayProps) {
+  if (!isOpen) return null
+
+  return (
+    <div
+      id="overlay-bullet-time"
+      role="region"
+      aria-label="Bullet-Time Sang-froid actif"
+      className="pointer-events-none absolute inset-x-4 top-[78px] bottom-[136px] z-30 flex flex-col justify-center"
+    >
+      <div className="noir-glass-heavy flex max-h-full flex-col justify-between gap-3.5 overflow-hidden rounded-2xl p-4">
+        {/* Status Bar: Time Dilation 10% */}
+        <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
+          <span className="font-mono text-[10.5px] font-semibold tracking-[0.2em] text-sky-300 uppercase">
+            Sang-Froid · Chrono 10 %
+          </span>
+          <span className="font-mono text-[10px] text-slate-400">Relâcher pour reprendre</span>
+        </div>
+
+        {/* 1. Last NPC Sentence + Highlighted Pivot Word + Short French Nuance */}
+        <div className="space-y-2 rounded-xl bg-white/[0.03] p-3.5">
+          <span className="font-mono text-[10px] tracking-wider text-slate-400 uppercase">
+            Herr Weber
+          </span>
+          <p className="text-[17px] leading-snug font-medium text-slate-50">
+            « {renderHighlightedDialogue(turnData.dialogue_de, turnData.pivot_word)} »
+          </p>
+          {(turnData.pivot_word || turnData.pivot_hint_fr) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+              {turnData.pivot_word && (
+                <span className="font-mono font-semibold text-amber-300">
+                  {turnData.pivot_word}
+                </span>
+              )}
+              {turnData.pivot_hint_fr && (
+                <span className="text-slate-300">— {turnData.pivot_hint_fr}</span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Safe A1 Option & 3. Risky i+1 Option */}
+        <div className="space-y-2.5">
+          <div className="rounded-xl border border-white/[0.07] bg-black/35 px-3.5 py-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-sky-300/90 uppercase">
+                Option Sûre · A1
+              </span>
+            </div>
+            <p className="mt-1 text-[14px] font-semibold text-slate-100">
+              {turnData.safe_chunk_de}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.07] bg-black/35 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
+                Option Risquée · i+1
+              </span>
+            </div>
+            <p className="mt-1 text-[14px] font-semibold text-slate-100">
+              {turnData.risky_chunk_de}
+            </p>
+            {turnData.risky_chunk_hint_fr && (
+              <p className="mt-0.5 text-[11.5px] text-slate-400">
+                {turnData.risky_chunk_hint_fr}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
