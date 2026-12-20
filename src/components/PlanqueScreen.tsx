@@ -33,7 +33,7 @@ export function PlanqueScreen({
   const handlePlayChunk = (chunkId: string, chunkDe: string) => {
     setSpeakingChunkId(chunkId)
     audioService.speakGerman(chunkDe, {
-      rate: 1.0,
+      rate: 0.9,
       pitch: 1.0,
       onStart: () => setSpeakingChunkId(chunkId),
       onEnd: () => {

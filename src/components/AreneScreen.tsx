@@ -1,4 +1,4 @@
-import { Mic, SendHorizontal } from 'lucide-react'
+import { Lock, Mic, SendHorizontal } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -21,7 +21,6 @@ interface AreneScreenProps {
   dialogueAgeMs: number
   isNpcSpeaking: boolean
   bulletTimeCharges: number
-  bulletTimeUsedThisTurn: boolean
   isBulletTimeActive: boolean
   isLoading: boolean
   isClosingBeat: boolean
@@ -68,7 +67,6 @@ export function AreneScreen({
   dialogueAgeMs,
   isNpcSpeaking,
   bulletTimeCharges,
-  bulletTimeUsedThisTurn,
   isBulletTimeActive,
   isLoading,
   isClosingBeat,
@@ -81,7 +79,6 @@ export function AreneScreen({
   onRetryLastMessage,
 }: AreneScreenProps) {
   const [inputText, setInputText] = useState('')
-  const [depletedPulse, setDepletedPulse] = useState(false)
 
   // Push-to-Talk state (Mode Vocal)
   const [isHoldingTalk, setIsHoldingTalk] = useState(false)
@@ -94,8 +91,10 @@ export function AreneScreen({
   const vocalTimerRef = useRef<number | null>(null)
 
   const tier = getSuspicionTier(suspicion)
-  const canActivateBulletTime = bulletTimeCharges > 0 || bulletTimeUsedThisTurn
-  const isUrgentChrono = remainingMs <= 15_000
+  const isChronoPaused = isLoading || apiError !== null
+  const isBulletTimeLocked = bulletTimeCharges <= 0 && !isBulletTimeActive
+  const isBulletTimeDisabled = isBulletTimeLocked || isChronoPaused || isClosingBeat
+  const isUrgentChrono = remainingMs <= 15_000 && !isChronoPaused
 
   const showTransientVocalFeedback = useCallback((message: string) => {
     setVocalFeedback(message)
@@ -173,12 +172,7 @@ export function AreneScreen({
 
   const handleBulletTimePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault()
-    if (isClosingBeat) return
-    if (!canActivateBulletTime) {
-      setDepletedPulse(true)
-      window.setTimeout(() => setDepletedPulse(false), 360)
-      return
-    }
+    if (isBulletTimeDisabled) return
     onStartBulletTime()
   }
 
@@ -267,12 +261,14 @@ export function AreneScreen({
         <div className="flex items-center justify-center">
           <time
             id="arena-chrono"
-            className={`font-mono text-3xl font-bold tracking-[0.12em] tabular-nums transition-colors duration-300 ${
-              isBulletTimeActive
-                ? 'text-sky-300'
-                : isUrgentChrono
-                  ? 'animate-pulse text-red-400'
-                  : 'text-slate-100'
+            className={`font-mono text-3xl font-bold tracking-[0.12em] tabular-nums transition-all duration-300 ${
+              isChronoPaused
+                ? 'text-slate-400 opacity-60'
+                : isBulletTimeActive
+                  ? 'text-sky-300'
+                  : isUrgentChrono
+                    ? 'animate-pulse text-red-400'
+                    : 'text-slate-100'
             }`}
           >
             {formatChrono(remainingMs)}
@@ -477,25 +473,28 @@ export function AreneScreen({
           </button>
         )}
 
-        {/* Control 2: BULLET-TIME (Hold to open, 3 Sang-froid pips, no numeric counter) */}
+        {/* Control 2: BULLET-TIME (Hold to open, 3 Sang-froid pips, locked at 0) */}
         <button
           id="btn-bullet-time"
           type="button"
+          disabled={isBulletTimeDisabled}
           onPointerDown={handleBulletTimePointerDown}
           onContextMenu={(e) => e.preventDefault()}
           aria-pressed={isBulletTimeActive}
+          aria-disabled={isBulletTimeDisabled}
           className={`no-touch-callout flex w-full items-center justify-between rounded-xl border px-4 py-3.5 transition-all duration-150 ${
             isBulletTimeActive
               ? 'border-sky-400/45 bg-sky-950/65 text-sky-100 shadow-inner'
-              : depletedPulse
-                ? 'border-red-500/40 bg-red-950/30 text-slate-500'
-                : canActivateBulletTime
-                  ? 'border-white/[0.09] bg-white/[0.04] text-slate-200 hover:bg-white/[0.07] active:scale-[0.99]'
-                  : 'border-white/[0.04] bg-white/[0.015] text-slate-600'
+              : isBulletTimeLocked
+                ? 'cursor-not-allowed border-white/[0.04] bg-white/[0.015] text-slate-600 opacity-50'
+                : isBulletTimeDisabled
+                  ? 'cursor-not-allowed border-white/[0.06] bg-white/[0.025] text-slate-500 opacity-60'
+                  : 'border-white/[0.09] bg-white/[0.04] text-slate-200 hover:bg-white/[0.07] active:scale-[0.99]'
           }`}
         >
-          <span className="font-mono text-xs font-semibold tracking-[0.18em] uppercase">
-            Bullet-Time
+          <span className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.18em] uppercase">
+            {isBulletTimeLocked && <Lock className="h-3.5 w-3.5 text-slate-600" />}
+            <span>Bullet-Time</span>
           </span>
 
           {/* 3 Sang-froid visual pips (no numeric score) */}
@@ -509,7 +508,7 @@ export function AreneScreen({
                     isFilled
                       ? isBulletTimeActive
                         ? 'bg-sky-300'
-                        : 'bg-slate-200'
+                        : 'bg-sky-400/90'
                       : 'bg-white/10'
                   }`}
                 />

@@ -66,6 +66,7 @@ export default function App() {
   // Refs for accurate frame-delta chrono & clean timeouts
   const isBulletTimeRef = useRef(isBulletTimeActive)
   const isNpcSpeakingRef = useRef(isNpcSpeaking)
+  const isChronoPausedRef = useRef(false)
   const runScarsRef = useRef<StoredScar[]>(runScars)
   const closingTimeoutRef = useRef<number | null>(null)
 
@@ -77,6 +78,11 @@ export default function App() {
   useEffect(() => {
     isNpcSpeakingRef.current = isNpcSpeaking
   }, [isNpcSpeaking])
+
+  useEffect(() => {
+    isChronoPausedRef.current =
+      screen !== 'arene' || isLoading || apiError !== null || isClosingBeat || isApiModalOpen
+  }, [screen, isLoading, apiError, isClosingBeat, isApiModalOpen])
 
   useEffect(() => {
     runScarsRef.current = runScars
@@ -95,7 +101,7 @@ export default function App() {
     setDialogueAgeMs(0)
     setIsNpcSpeaking(true)
     audioService.speakGerman(dialogueDe, {
-      rate: 1.05,
+      rate: 0.9,
       pitch: 0.95,
       onStart: () => {
         setIsNpcSpeaking(true)
@@ -163,13 +169,18 @@ export default function App() {
 
   // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
   useEffect(() => {
-    if (screen !== 'arene' || isLoading || apiError !== null || isClosingBeat) {
+    if (screen !== 'arene' || isLoading || apiError !== null || isClosingBeat || isApiModalOpen) {
       return
     }
 
     let lastTick = performance.now()
 
     const intervalId = window.setInterval(() => {
+      if (isChronoPausedRef.current) {
+        lastTick = performance.now()
+        return
+      }
+
       const now = performance.now()
       const dt = Math.min(250, Math.max(0, now - lastTick))
       lastTick = now
@@ -197,7 +208,7 @@ export default function App() {
     return () => {
       window.clearInterval(intervalId)
     }
-  }, [screen, isLoading, apiError, isClosingBeat, finalizeRun])
+  }, [screen, isLoading, apiError, isClosingBeat, isApiModalOpen, finalizeRun])
 
   const handleChangePlayMode = useCallback((mode: PlayMode) => {
     setPlayMode(mode)
@@ -236,14 +247,15 @@ export default function App() {
   )
 
   const handleStartBulletTime = useCallback(() => {
-    if (isClosingBeat) return
+    if (isClosingBeat || isLoading || apiError !== null) return
+    // Strictly locked once all 3 Sang-froid charges are depleted
+    if (bulletTimeCharges <= 0) return
     if (!bulletTimeUsedThisTurn) {
-      if (bulletTimeCharges <= 0) return
       setBulletTimeCharges((prev) => Math.max(0, prev - 1))
       setBulletTimeUsedThisTurn(true)
     }
     setIsBulletTimeActive(true)
-  }, [isClosingBeat, bulletTimeUsedThisTurn, bulletTimeCharges])
+  }, [isClosingBeat, isLoading, apiError, bulletTimeUsedThisTurn, bulletTimeCharges])
 
   const handleEndBulletTime = useCallback(() => {
     setIsBulletTimeActive(false)
@@ -254,6 +266,8 @@ export default function App() {
       const cleanInput = playerText.trim()
       if (!cleanInput || isLoading || isClosingBeat) return
 
+      // Freeze countdown immediately before async Gemini request begins
+      isChronoPausedRef.current = true
       audioService.stopSpeaking()
       setIsNpcSpeaking(false)
       setIsBulletTimeActive(false)
@@ -416,7 +430,6 @@ export default function App() {
             dialogueAgeMs={dialogueAgeMs}
             isNpcSpeaking={isNpcSpeaking}
             bulletTimeCharges={bulletTimeCharges}
-            bulletTimeUsedThisTurn={bulletTimeUsedThisTurn}
             isBulletTimeActive={isBulletTimeActive}
             isLoading={isLoading}
             isClosingBeat={isClosingBeat}

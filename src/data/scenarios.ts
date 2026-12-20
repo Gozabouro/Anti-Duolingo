@@ -53,11 +53,11 @@ export const SCENE_1_MUNITIONS: MunitionChunk[] = [
 
 export const SCENE_1_OPENING_TURNS: LLMTurnResponse[] = [
   {
-    dialogue_de: 'Halt! Was machen Sie da am Schließfach?',
+    dialogue_de: 'Halt! Was machen Sie am Schließfach?',
     pivot_word: 'Schließfach',
     pivot_hint_fr: 'consigne automatique à bagages',
     safe_chunk_de: 'Ich suche nur mein Gepäck.',
-    risky_chunk_de: 'Mein Schließfach klemmt, und mein Zug fährt gleich!',
+    risky_chunk_de: 'Mein Schließfach klemmt. Mein Zug fährt gleich!',
     risky_chunk_hint_fr: 'Dire que la consigne bloque avant votre train',
     suspicion_delta: 0,
     scene_status: 'ongoing',
@@ -69,12 +69,12 @@ export const SCENE_1_OPENING_TURNS: LLMTurnResponse[] = [
     },
   },
   {
-    dialogue_de: 'Stopp! Der Bereich hier ist gesperrt. Was suchen Sie?',
-    pivot_word: 'gesperrt',
-    pivot_hint_fr: 'fermé / interdit au public',
+    dialogue_de: 'Stopp! Hier ist zu. Was suchen Sie?',
+    pivot_word: 'zu',
+    pivot_hint_fr: 'fermé / bloqué',
     safe_chunk_de: 'Kein Problem, mein Fehler.',
-    risky_chunk_de: 'Entschuldigung, mein Umschlag steckt noch im Fach!',
-    risky_chunk_hint_fr: "S'excuser et mentionner l'enveloppe coincée",
+    risky_chunk_de: 'Entschuldigung, mein Gepäck ist noch im Fach!',
+    risky_chunk_hint_fr: "S'excuser et dire que votre bagage est dedans",
     suspicion_delta: 0,
     scene_status: 'ongoing',
     scar_detected: {

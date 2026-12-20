@@ -160,7 +160,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     const utteranceId = ++this.activeUtteranceId
     const lang = options.lang ?? 'de-DE'
-    const rate = options.rate ?? 1.05
+    const rate = options.rate ?? 0.9
     const pitch = options.pitch ?? 0.96
 
     const utterance = new SpeechSynthesisUtterance(cleanText)
@@ -651,11 +651,11 @@ export const audioService = {
     ambienceEngine.stop()
   },
 
-  /** Speak German text via active TTS provider (default: de-DE at ~1.05x). */
+  /** Speak German text via active TTS provider (default: de-DE at 0.90x for A1 clarity). */
   speakGerman(text: string, options?: SpeakOptions): void {
     ttsProvider.speak(text, {
       lang: 'de-DE',
-      rate: 1.05,
+      rate: 0.9,
       pitch: 0.96,
       ...options,
     })
