@@ -55,7 +55,7 @@ export function ApiKeyModal({
               <h2 id="modal-api-title" className="text-sm font-semibold tracking-tight text-slate-100">
                 Accès Moteur Gemini
               </h2>
-              <p className="font-mono text-[11px] text-slate-400">gemini-2.5-flash · localStorage</p>
+              <p className="font-mono text-[11px] text-slate-400">gemini-3.5-flash-lite · localStorage</p>
             </div>
           </div>
           <button

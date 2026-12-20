@@ -13,7 +13,7 @@ Application web mobile-first (format vertical 9:16, prête pour PWA sur Android 
 
 ## 3. Stack Technique
 - Frontend : React + Vite + Tailwind CSS (conteneur centré max-width 430px sur desktop pour simuler le 9:16, plein écran natif sur mobile).
-- LLM : API Gemini (`gemini-2.5-flash` ou modèle rapide équivalent) via `fetch` direct côté client avec réponse JSON structurée obligatoire (`responseMimeType: "application/json"`). Clé API saisie dans une modale sur l'Écran 1 et sauvegardée dans `localStorage`.
+- LLM : API Gemini (`gemini-3.5-flash-lite` ou modèle rapide équivalent) via `fetch` direct côté client avec réponse JSON structurée obligatoire (`responseMimeType: "application/json"`). Clé API saisie dans une modale sur l'Écran 1 et sauvegardée dans `localStorage`.
 - Audio & Voix (pour l'Étape 3 uniquement, isolé dans `audioService.ts`) : `window.speechSynthesis` (`de-DE`), Web Speech API Push-to-Talk, Web Audio API (bruit de gare + filtre passe-bas Bullet-Time).
 
 ## 4. Scénarios Pilotes (A1/A2)

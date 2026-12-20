@@ -5,6 +5,7 @@ import { AreneScreen } from './components/AreneScreen'
 import { AutopsieScreen } from './components/AutopsieScreen'
 import { PlanqueScreen } from './components/PlanqueScreen'
 import { pickOpeningTurn, SCENE_1_CONFIG } from './data/scenarios'
+import { audioService } from './services/audioService'
 import { GeminiServiceError, generateHerrWeberTurn } from './services/geminiService'
 import {
   getStoredApiKey,
@@ -44,6 +45,9 @@ export default function App() {
   const [bulletTimeUsedThisTurn, setBulletTimeUsedThisTurn] = useState(false)
   const [isBulletTimeActive, setIsBulletTimeActive] = useState(false)
 
+  // Audio playback state (synchronized with soundwave & 5s post-audio ephemeral text)
+  const [isNpcSpeaking, setIsNpcSpeaking] = useState(false)
+
   // Turn & conversation state
   const [currentTurn, setCurrentTurn] = useState<LLMTurnResponse>(() => pickOpeningTurn())
   const [dialogueAgeMs, setDialogueAgeMs] = useState(0)
@@ -61,12 +65,18 @@ export default function App() {
 
   // Refs for accurate frame-delta chrono & clean timeouts
   const isBulletTimeRef = useRef(isBulletTimeActive)
+  const isNpcSpeakingRef = useRef(isNpcSpeaking)
   const runScarsRef = useRef<StoredScar[]>(runScars)
   const closingTimeoutRef = useRef<number | null>(null)
 
   useEffect(() => {
     isBulletTimeRef.current = isBulletTimeActive
+    audioService.setBulletTimeFilter(isBulletTimeActive)
   }, [isBulletTimeActive])
+
+  useEffect(() => {
+    isNpcSpeakingRef.current = isNpcSpeaking
+  }, [isNpcSpeaking])
 
   useEffect(() => {
     runScarsRef.current = runScars
@@ -77,11 +87,31 @@ export default function App() {
       if (closingTimeoutRef.current !== null) {
         window.clearTimeout(closingTimeoutRef.current)
       }
+      audioService.stopAll()
     }
+  }, [])
+
+  const speakHerrWeberLine = useCallback((dialogueDe: string) => {
+    setDialogueAgeMs(0)
+    setIsNpcSpeaking(true)
+    audioService.speakGerman(dialogueDe, {
+      rate: 1.05,
+      pitch: 0.95,
+      onStart: () => {
+        setIsNpcSpeaking(true)
+        setDialogueAgeMs(0)
+      },
+      onEnd: () => {
+        setIsNpcSpeaking(false)
+        setDialogueAgeMs(0)
+      },
+    })
   }, [])
 
   const finalizeRun = useCallback(
     (finalOutcome: 'victory' | 'defeat', reason: DefeatReason, scarsToSave: StoredScar[]) => {
+      audioService.stopAll()
+      setIsNpcSpeaking(false)
       setIsBulletTimeActive(false)
       setIsClosingBeat(false)
       const critical = scarsToSave.slice(0, 2)
@@ -99,6 +129,11 @@ export default function App() {
       window.clearTimeout(closingTimeoutRef.current)
       closingTimeoutRef.current = null
     }
+
+    // Unlock Web Audio API inside user gesture & start night station ambience
+    audioService.startStationAmbience()
+    audioService.setBulletTimeFilter(false)
+
     const opening = pickOpeningTurn()
     setRemainingMs(SCENE_1_CONFIG.durationMs)
     setSuspicion(SCENE_1_CONFIG.initialSuspicion)
@@ -122,9 +157,11 @@ export default function App() {
     setLastFailedInput(null)
     setDefeatReason(null)
     setScreen('arene')
-  }, [])
 
-  // High-precision countdown & ephemeral text age loop (slows to 10% during Bullet-Time)
+    speakHerrWeberLine(opening.dialogue_de)
+  }, [speakHerrWeberLine])
+
+  // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
   useEffect(() => {
     if (screen !== 'arene' || isLoading || apiError !== null || isClosingBeat) {
       return
@@ -140,7 +177,11 @@ export default function App() {
       const bulletActive = isBulletTimeRef.current
       const timeFactor = bulletActive ? SCENE_1_CONFIG.bulletTimeSlowFactor : 1
 
-      setDialogueAgeMs((prevAge) => (bulletActive ? prevAge : prevAge + dt))
+      // Keep ephemeral text at 100% visibility while Herr Weber is speaking or in Bullet-Time;
+      // only start the 5-second fade countdown AFTER audio playback finishes.
+      setDialogueAgeMs((prevAge) =>
+        bulletActive || isNpcSpeakingRef.current ? 0 : prevAge + dt,
+      )
 
       setRemainingMs((prevRemaining) => {
         const next = prevRemaining - dt * timeFactor
@@ -213,6 +254,8 @@ export default function App() {
       const cleanInput = playerText.trim()
       if (!cleanInput || isLoading || isClosingBeat) return
 
+      audioService.stopSpeaking()
+      setIsNpcSpeaking(false)
       setIsBulletTimeActive(false)
       setIsLoading(true)
       setApiError(null)
@@ -261,12 +304,15 @@ export default function App() {
 
         const nextSuspicion = Math.max(0, Math.min(100, suspicion + response.suspicion_delta))
 
+        // Speak Herr Weber's new line automatically in de-DE
+        speakHerrWeberLine(response.dialogue_de)
+
         if (response.scene_status === 'victory' && nextSuspicion < 100) {
           setSuspicion(nextSuspicion)
           setIsClosingBeat(true)
           closingTimeoutRef.current = window.setTimeout(() => {
             finalizeRun('victory', null, updatedRunScars)
-          }, 1650)
+          }, 2200)
           return
         }
 
@@ -277,7 +323,7 @@ export default function App() {
           setIsClosingBeat(true)
           closingTimeoutRef.current = window.setTimeout(() => {
             finalizeRun('defeat', reason, updatedRunScars)
-          }, 1650)
+          }, 2200)
           return
         }
 
@@ -304,6 +350,7 @@ export default function App() {
       suspicion,
       turnNumber,
       finalizeRun,
+      speakHerrWeberLine,
     ],
   )
 
@@ -320,6 +367,8 @@ export default function App() {
       window.clearTimeout(closingTimeoutRef.current)
       closingTimeoutRef.current = null
     }
+    audioService.stopAll()
+    setIsNpcSpeaking(false)
     setIsBulletTimeActive(false)
     setIsClosingBeat(false)
     setApiError(null)
@@ -365,6 +414,7 @@ export default function App() {
             playMode={playMode}
             currentTurn={currentTurn}
             dialogueAgeMs={dialogueAgeMs}
+            isNpcSpeaking={isNpcSpeaking}
             bulletTimeCharges={bulletTimeCharges}
             bulletTimeUsedThisTurn={bulletTimeUsedThisTurn}
             isBulletTimeActive={isBulletTimeActive}

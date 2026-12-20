@@ -78,7 +78,9 @@ export function AutopsieScreen({
               : 'Diagnostic Terrain'}
           </span>
           <span className="font-mono text-[10px] text-slate-500">
-            localStorage · {totalStoredScars} en mémoire
+            {totalStoredScars === 0
+              ? 'Aucune cicatrice enregistrée'
+              : `${totalStoredScars} ${totalStoredScars > 1 ? 'cicatrices enregistrées' : 'cicatrice enregistrée'}`}
           </span>
         </div>
 
@@ -164,8 +166,8 @@ export function AutopsieScreen({
               00:15 — Hôtel Friedrichstraße (Étape 4)
             </p>
             <p className="mt-1 text-xs leading-relaxed text-slate-300">
-              Vos cicatrices sont sauvegardées dans <code className="font-mono text-slate-200">localStorage</code>. La
-              bifurcation dynamique vers la Scène 2B sera activée à l’Étape 4 du plan.
+              Vos cicatrices sont archivées dans votre dossier. La bifurcation dynamique vers la
+              Scène 2B sera activée à l’Étape 4 du plan.
             </p>
           </div>
         )}
@@ -182,7 +184,7 @@ export function AutopsieScreen({
               className="noir-glass flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:bg-white/[0.08]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>↺ REMBOBINER</span>
+              <span>REMBOBINER</span>
             </button>
 
             <button
@@ -191,7 +193,7 @@ export function AutopsieScreen({
               onClick={() => setShowScene2BNotice(true)}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
             >
-              <span>➔ ASSUMER LA GALÈRE (Scène 2B)</span>
+              <span>ASSUMER LA GALÈRE (Scène 2B)</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </>
@@ -203,7 +205,7 @@ export function AutopsieScreen({
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>↺ REMBOBINER LA SCÈNE</span>
+            <span>REMBOBINER LA SCÈNE</span>
           </button>
         )}
       </footer>

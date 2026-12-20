@@ -1,6 +1,7 @@
-import { ArrowRight, KeyRound, Mic, TrainFront } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { SCENE_1_CONFIG, SCENE_1_MUNITIONS } from '../data/scenarios'
+import { audioService } from '../services/audioService'
 import type { PlayMode } from '../types/game'
 
 interface PlanqueScreenProps {
@@ -20,7 +21,32 @@ export function PlanqueScreen({
   onOpenApiModal,
   onEnterArena,
 }: PlanqueScreenProps) {
-  const [selectedChunkId, setSelectedChunkId] = useState<string | null>(null)
+  const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
+  const isVoiceSupported = audioService.isPushToTalkSupported()
+
+  useEffect(() => {
+    return () => {
+      audioService.stopSpeaking()
+    }
+  }, [])
+
+  const handlePlayChunk = (chunkId: string, chunkDe: string) => {
+    setSpeakingChunkId(chunkId)
+    audioService.speakGerman(chunkDe, {
+      rate: 1.0,
+      pitch: 1.0,
+      onStart: () => setSpeakingChunkId(chunkId),
+      onEnd: () => {
+        setSpeakingChunkId((prev) => (prev === chunkId ? null : prev))
+      },
+    })
+  }
+
+  const handleEnterClick = () => {
+    audioService.stopSpeaking()
+    setSpeakingChunkId(null)
+    onEnterArena()
+  }
 
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-4 pt-3.5 pb-4">
@@ -76,27 +102,28 @@ export function PlanqueScreen({
           </p>
         </section>
 
-        {/* 5 Munitions (Chunks A1) */}
+        {/* 5 Munitions (Chunks A1) — Tap to listen in de-DE */}
         <section aria-label="Munitions tactiques A1" className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="font-mono text-[10px] font-medium tracking-[0.16em] text-slate-400 uppercase">
               La Planque · 5 Munitions A1
             </span>
-            <span className="font-mono text-[10px] text-slate-500">Mémoriser avant impact</span>
+            <span className="font-mono text-[10px] text-slate-500">Toucher pour écouter</span>
           </div>
 
           <div className="space-y-1.5">
             {SCENE_1_MUNITIONS.map((item, idx) => {
-              const isSelected = selectedChunkId === item.id
+              const isSpeaking = speakingChunkId === item.id
               return (
                 <button
                   key={item.id}
                   id={`munition-card-${item.id}`}
                   type="button"
-                  onClick={() => setSelectedChunkId(isSelected ? null : item.id)}
-                  className={`noir-glass group w-full rounded-xl px-3 py-2 text-left transition-all duration-150 ${
-                    isSelected
-                      ? 'bg-white/[0.08] ring-1 ring-sky-400/35'
+                  onClick={() => handlePlayChunk(item.id, item.chunkDe)}
+                  aria-label={`Écouter en allemand : ${item.chunkDe}`}
+                  className={`noir-glass group w-full rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.99] ${
+                    isSpeaking
+                      ? 'bg-white/[0.09] ring-1 ring-sky-400/45'
                       : 'hover:bg-white/[0.05]'
                   }`}
                 >
@@ -104,7 +131,16 @@ export function PlanqueScreen({
                     <span className="font-mono text-[9.5px] font-medium tracking-wider text-sky-300/85 uppercase">
                       [{item.tacticalTagFr}]
                     </span>
-                    <span className="font-mono text-[10px] text-slate-600">0{idx + 1}</span>
+                    <span className="flex items-center gap-1.5">
+                      <Volume2
+                        className={`h-3 w-3 transition-colors ${
+                          isSpeaking
+                            ? 'animate-pulse text-sky-300'
+                            : 'text-slate-600 group-hover:text-slate-400'
+                        }`}
+                      />
+                      <span className="font-mono text-[10px] text-slate-600">0{idx + 1}</span>
+                    </span>
                   </div>
                   <p className="mt-0.5 text-[13.5px] leading-tight font-semibold tracking-tight text-slate-100">
                     {item.chunkDe}
@@ -157,9 +193,9 @@ export function PlanqueScreen({
             </button>
           </div>
 
-          {playMode === 'vocal' && (
+          {playMode === 'vocal' && !isVoiceSupported && (
             <p className="mt-1.5 text-center font-mono text-[10.5px] text-amber-300/85">
-              Canal micro prévu à l’Étape 3 · Bascule Furtif active sur le quai
+              Micro vocal non supporté sur ce navigateur · Privilégiez Furtif
             </p>
           )}
         </div>
@@ -167,7 +203,7 @@ export function PlanqueScreen({
         <button
           id="btn-enter-arena"
           type="button"
-          onClick={onEnterArena}
+          onClick={handleEnterClick}
           className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-slate-100 py-3.5 text-sm font-bold tracking-wide text-slate-950 transition-all hover:bg-white active:scale-[0.99]"
         >
           <span>ENTRER SUR LE QUAI</span>
