@@ -43,11 +43,11 @@ const RESPONSE_SCHEMA = {
     },
     suspicion_delta: {
       type: 'INTEGER',
-      description: 'Variation de méfiance entre -25 et +35.',
+      description: 'Variation de méfiance entière entre -25 et +35.',
     },
     scene_status: {
       type: 'STRING',
-      enum: ['ongoing', 'victory', 'defeat'],
+      description: 'Statut exact de la scène : "ongoing", "victory" ou "defeat".',
     },
     scar_detected: {
       type: 'OBJECT',
@@ -73,15 +73,18 @@ const RESPONSE_SCHEMA = {
   ],
 }
 
-function buildSystemInstruction(): string {
+function buildSystemInstruction(openingLineDe?: string): string {
   const deckList = SCENE_1_MUNITIONS.map((m) => `- "${m.chunkDe}" (${m.tacticalTagFr})`).join('\n')
+  const openingSection = openingLineDe
+    ? `\nRÉPLIQUE D'OUVERTURE DÉJÀ PRONONCÉE PAR HERR WEBER :\n"${openingLineDe}"\nLe premier message du joueur répond directement à cette interpellation.\n`
+    : ''
 
   return `Tu es le moteur dramatique et linguistique de "23:42 — GLEIS 7", une simulation de survie linguistique Néo-Noir à Berlin Hauptbahnhof.
 
 RÔLE DU PNJ :
 Tu incarnes Herr Weber, agent de sécurité (DB Sicherheit), fatigué, pressé et suspicieux à 23h42 près du quai 7 (Gleis 7).
 Le joueur tente de récupérer une enveloppe urgente bloquée dans la consigne 47 (Schließfach 47) avant le départ de son dernier train dans quelques secondes.
-
+${openingSection}
 RÈGLES LINGUISTIQUES & SLA :
 1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A1/A2 naturel (vouvoiement "Sie"), STRICTEMENT 12 mots maximum. Pas de monologue.
 2. TOLÉRANCE MODE FURTIF : Le joueur tape vite au pouce sous pression. Sois 100 % tolérant aux fautes de frappe mineures, à l'absence de majuscules aux noms, aux umlauts omis (a/o/u ou ae/oe/ue au lieu de ä/ö/ü) et à "ss" au lieu de "ß". Ne pénalise JAMAIS ces détails orthographiques.
@@ -90,7 +93,7 @@ RÈGLES LINGUISTIQUES & SLA :
 ${deckList}
 5. "risky_chunk_de" : Propose une réplique allemande naturelle i+1 (niveau A2, 6 à 11 mots) plus précise et idiomatique pour débloquer la situation avec Herr Weber, et résume son intention en français (4 à 7 mots) dans "risky_chunk_hint_fr".
 
-DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status") :
+DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
 - Si le joueur parle en français/anglais, insulte, répond hors-sujet ou de façon incohérente : "suspicion_delta" entre +15 et +35. Herr Weber s'énerve ("Auf Deutsch, bitte!" ou "Ihren Ausweis, sofort!").
 - Si le joueur gagne du temps ou fait répéter poliment en allemand : "suspicion_delta" entre -5 et +5. Herr Weber reformule plus simplement.
 - Si le joueur désamorce poliment, explique clairement son problème (bagage, consigne bloquée, enveloppe importante, dernier train) en allemand compréhensible : "suspicion_delta" entre -12 et -25.
@@ -152,7 +155,7 @@ function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
     risky_chunk_hint_fr:
       typeof obj.risky_chunk_hint_fr === 'string' && obj.risky_chunk_hint_fr.trim()
         ? obj.risky_chunk_hint_fr.trim()
-        : "Urgence : votre train part dans une minute",
+        : 'Urgence : votre train part dans une minute',
     suspicion_delta: clampSuspicionDelta(obj.suspicion_delta),
     scene_status: sanitizeStatus(obj.scene_status),
     scar_detected: {
@@ -162,6 +165,110 @@ function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
       native_upgrade_de: nativeUpgrade,
       context_fr: typeof scarRaw.context_fr === 'string' ? scarRaw.context_fr.trim() : '',
     },
+  }
+}
+
+interface GeminiContentMessage {
+  role: 'user' | 'model'
+  parts: Array<{ text: string }>
+}
+
+/**
+ * Ensures Gemini REST `contents` strictly starts with role "user",
+ * alternates "user" / "model" with no empty text parts, and extracts any
+ * pre-loaded opening "model" line so it can be injected into systemInstruction.
+ */
+function buildStrictContents(
+  history: DialogueTurnRecord[],
+  currentUserMessage: string,
+): { contents: GeminiContentMessage[]; openingLineDe?: string } {
+  let openingLineDe: string | undefined
+  let startIndex = 0
+
+  // Capture leading pre-loaded Herr Weber opening turn(s) instead of starting contents with "model"
+  while (startIndex < history.length && history[startIndex]?.role === 'model') {
+    const line = history[startIndex]?.text.trim()
+    if (line) {
+      openingLineDe = line
+    }
+    startIndex += 1
+  }
+
+  const contents: GeminiContentMessage[] = []
+
+  const appendTurn = (role: 'user' | 'model', rawText: string) => {
+    const text = rawText.trim()
+    if (!text) return
+
+    const last = contents[contents.length - 1]
+    if (last && last.role === role) {
+      // Merge consecutive same-role turns to preserve strict user/model alternation
+      last.parts[0] = { text: `${last.parts[0]?.text ?? ''}\n${text}` }
+      return
+    }
+
+    // Never allow a model turn before the first user turn
+    if (contents.length === 0 && role !== 'user') {
+      return
+    }
+
+    contents.push({
+      role,
+      parts: [{ text }],
+    })
+  }
+
+  for (let i = startIndex; i < history.length; i++) {
+    const item = history[i]
+    if (!item) continue
+    const serialized =
+      item.role === 'model' && item.rawResponse
+        ? JSON.stringify(item.rawResponse)
+        : item.text
+    appendTurn(item.role, serialized)
+  }
+
+  appendTurn('user', currentUserMessage)
+
+  return { contents, openingLineDe }
+}
+
+interface GoogleErrorBody {
+  error?: {
+    code?: number
+    message?: string
+    status?: string
+    details?: unknown[]
+  }
+}
+
+function formatGoogleError(status: number, rawBody: string): {
+  displayMessage: string
+  rawMessage: string
+} {
+  let rawMessage = ''
+  let detailsSummary = ''
+
+  try {
+    const parsed = JSON.parse(rawBody) as GoogleErrorBody
+    rawMessage = parsed.error?.message?.trim() ?? ''
+    if (Array.isArray(parsed.error?.details) && parsed.error.details.length > 0) {
+      detailsSummary = JSON.stringify(parsed.error.details)
+    }
+  } catch {
+    rawMessage = rawBody.trim()
+  }
+
+  const parts: string[] = []
+  if (rawMessage) parts.push(rawMessage)
+  if (detailsSummary) parts.push(`details: ${detailsSummary}`)
+
+  const combined = parts.join(' | ')
+  return {
+    rawMessage,
+    displayMessage: combined
+      ? `Erreur Gemini (${status}) : ${combined}`
+      : `Erreur Gemini (${status}).`,
   }
 }
 
@@ -187,7 +294,8 @@ async function callGeminiEndpoint(
       },
       body: JSON.stringify(payload),
     })
-  } catch {
+  } catch (err) {
+    console.error('[GeminiService] Network error:', err)
     throw new GeminiServiceError(
       'Connexion impossible à Gemini. Vérifiez votre réseau et réessayez.',
       false,
@@ -208,92 +316,54 @@ export async function generateHerrWeberTurn({
     throw new GeminiServiceError('Clé API Gemini manquante.', true)
   }
 
-  const contents = [
-    ...history.map((item) => ({
-      role: item.role,
-      parts: [
-        {
-          text:
-            item.role === 'model' && item.rawResponse
-              ? JSON.stringify(item.rawResponse)
-              : item.text,
-        },
-      ],
-    })),
-    {
-      role: 'user',
-      parts: [
-        {
-          text: `[ÉTAT ARÈNE — Tour ${turnNumber} | Méfiance actuelle: ${Math.round(currentSuspicion)}% | Chrono: ${Math.max(1, Math.ceil(remainingSeconds))}s]\nRéplique du joueur : "${playerInput.trim()}"`,
-        },
-      ],
-    },
-  ]
+  const currentUserMessage = `[ÉTAT ARÈNE — Tour ${turnNumber} | Méfiance actuelle: ${Math.round(currentSuspicion)}% | Chrono: ${Math.max(1, Math.ceil(remainingSeconds))}s]\nRéplique du joueur : "${playerInput.trim()}"`
 
-  const basePayload = {
+  const { contents, openingLineDe } = buildStrictContents(history, currentUserMessage)
+
+  const payload = {
     systemInstruction: {
-      parts: [{ text: buildSystemInstruction() }],
+      parts: [{ text: buildSystemInstruction(openingLineDe) }],
     },
     contents,
     generationConfig: {
       temperature: 0.65,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
-      thinkingConfig: {
-        thinkingBudget: 0,
-      },
     },
   }
 
-  let response = await callGeminiEndpoint(trimmedKey, basePayload)
-
-  // Automatic fallback if thinkingConfig is rejected by an older endpoint revision
-  if (response.status === 400) {
-    const errBodyText = await response.clone().text()
-    if (errBodyText.includes('thinkingConfig')) {
-      const fallbackPayload = {
-        ...basePayload,
-        generationConfig: {
-          temperature: 0.65,
-          responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA,
-        },
-      }
-      response = await callGeminiEndpoint(trimmedKey, fallbackPayload)
-    }
-  }
+  const response = await callGeminiEndpoint(trimmedKey, payload)
 
   if (!response.ok) {
-    let detail = ''
-    try {
-      const errJson = (await response.json()) as { error?: { message?: string; status?: string } }
-      detail = errJson.error?.message ?? ''
-    } catch {
-      // ignore json parse error
-    }
+    const rawErrorBody = await response.text().catch(() => '')
+    const { displayMessage, rawMessage } = formatGoogleError(response.status, rawErrorBody)
+
+    console.error('[GeminiService] HTTP Error', {
+      status: response.status,
+      model: GEMINI_MODEL,
+      body: rawErrorBody,
+    })
 
     const isAuth =
       response.status === 401 ||
       response.status === 403 ||
       (response.status === 400 &&
-        (detail.toLowerCase().includes('api key') || detail.toLowerCase().includes('key not valid')))
+        (rawMessage.toLowerCase().includes('api key') ||
+          rawMessage.toLowerCase().includes('key not valid')))
 
     if (isAuth) {
       throw new GeminiServiceError(
-        'Clé API Gemini invalide ou refusée. Vérifiez votre clé dans les réglages.',
+        `Clé API Gemini invalide ou refusée (${response.status}) : ${rawMessage || 'Vérifiez votre clé dans les réglages.'}`,
         true,
       )
     }
     if (response.status === 429) {
       throw new GeminiServiceError(
-        'Quota Gemini temporairement atteint (429). Patientez quelques secondes puis réessayez.',
+        `Quota Gemini temporairement atteint (429)${rawMessage ? ` : ${rawMessage}` : '.'}`,
         false,
       )
     }
-    throw new GeminiServiceError(
-      detail ? `Erreur Gemini (${response.status}) : ${detail}` : `Erreur Gemini (${response.status}).`,
-      false,
-    )
+    throw new GeminiServiceError(displayMessage, false)
   }
 
   const data = (await response.json()) as {
@@ -306,6 +376,7 @@ export async function generateHerrWeberTurn({
 
   const rawText = data.candidates?.[0]?.content?.parts?.find((p) => typeof p.text === 'string')?.text
   if (!rawText) {
+    console.error('[GeminiService] Empty candidate response:', data)
     throw new GeminiServiceError('Réponse vide du moteur Gemini. Réessayez.', false)
   }
 
@@ -316,7 +387,8 @@ export async function generateHerrWeberTurn({
       .replace(/\s*```$/, '')
     const parsed = JSON.parse(cleaned) as unknown
     return normalizeLLMResponse(parsed)
-  } catch {
+  } catch (err) {
+    console.error('[GeminiService] Invalid JSON response:', rawText, err)
     throw new GeminiServiceError('Réponse JSON invalide reçue de Gemini. Réessayez.', false)
   }
 }
