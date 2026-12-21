@@ -1,4 +1,4 @@
-import { Lock, Mic, SendHorizontal } from 'lucide-react'
+import { Lock, Mic, SendHorizontal, Square, Volume2 } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -26,6 +26,7 @@ interface AreneScreenProps {
   isClosingBeat: boolean
   apiError: { message: string; isAuthError: boolean } | null
   onSendMessage: (text: string) => void
+  onReplayDialogue: () => void
   onStartBulletTime: () => void
   onEndBulletTime: () => void
   onSwitchToStealth: () => void
@@ -72,6 +73,7 @@ export function AreneScreen({
   isClosingBeat,
   apiError,
   onSendMessage,
+  onReplayDialogue,
   onStartBulletTime,
   onEndBulletTime,
   onSwitchToStealth,
@@ -80,8 +82,7 @@ export function AreneScreen({
 }: AreneScreenProps) {
   const [inputText, setInputText] = useState('')
 
-  // Push-to-Talk state (Mode Vocal)
-  const [isHoldingTalk, setIsHoldingTalk] = useState(false)
+  // Tap-to-Talk state (Mode Vocal, Android-hardened)
   const [isPlayerSpeaking, setIsPlayerSpeaking] = useState(false)
   const [liveTranscript, setLiveTranscript] = useState('')
   const [vocalFeedback, setVocalFeedback] = useState<string | null>(null)
@@ -106,10 +107,9 @@ export function AreneScreen({
     }, 2800)
   }, [])
 
-  // Cleanup Push-to-Talk & timers on unmount or closing beat
+  // Cleanup Tap-to-Talk on closing beat or unmount
   useEffect(() => {
     if (isClosingBeat) {
-      setIsHoldingTalk(false)
       setIsPlayerSpeaking(false)
       setLiveTranscript('')
       audioService.cancelPushToTalk()
@@ -143,25 +143,6 @@ export function AreneScreen({
     }
   }, [isBulletTimeActive, onEndBulletTime])
 
-  // Release Push-to-Talk reliably anywhere on pointerup / pointercancel / blur
-  useEffect(() => {
-    if (!isHoldingTalk) return
-
-    const handleTalkRelease = () => {
-      setIsHoldingTalk(false)
-      audioService.stopPushToTalk()
-    }
-
-    window.addEventListener('pointerup', handleTalkRelease)
-    window.addEventListener('pointercancel', handleTalkRelease)
-    window.addEventListener('blur', handleTalkRelease)
-    return () => {
-      window.removeEventListener('pointerup', handleTalkRelease)
-      window.removeEventListener('pointercancel', handleTalkRelease)
-      window.removeEventListener('blur', handleTalkRelease)
-    }
-  }, [isHoldingTalk])
-
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     const trimmed = inputText.trim()
@@ -176,9 +157,16 @@ export function AreneScreen({
     onStartBulletTime()
   }
 
-  const handleVocalPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    e.preventDefault()
+  // Tap-to-Talk: 1st tap starts recording, 2nd tap stops & sends
+  const handleVocalToggle = () => {
     if (isLoading || isClosingBeat) return
+
+    // 2nd tap: stop recording immediately & flush latest transcript
+    if (isPlayerSpeaking) {
+      setIsPlayerSpeaking(false)
+      audioService.stopPushToTalk()
+      return
+    }
 
     setVocalFeedback(null)
     setVocalFallbackRequired(false)
@@ -199,33 +187,31 @@ export function AreneScreen({
       },
       onFinalResult: (transcript) => {
         setIsPlayerSpeaking(false)
-        setIsHoldingTalk(false)
         setLiveTranscript('')
         const clean = transcript.trim()
         if (clean) {
           onSendMessage(clean)
         } else {
-          showTransientVocalFeedback('Maintenez PARLER en parlant allemand')
+          showTransientVocalFeedback('Aucune voix détectée — appuyez et parlez en allemand')
         }
       },
       onError: (message) => {
         setIsPlayerSpeaking(false)
-        setIsHoldingTalk(false)
         setLiveTranscript('')
         setVocalFallbackRequired(true)
         setVocalFeedback(message)
       },
     })
 
-    if (started) {
-      setIsHoldingTalk(true)
+    if (!started) {
+      setIsPlayerSpeaking(false)
     }
   }
 
   const handleFallbackToStealth = () => {
     audioService.cancelPushToTalk()
-    setIsHoldingTalk(false)
     setIsPlayerSpeaking(false)
+    setLiveTranscript('')
     setVocalFallbackRequired(false)
     setVocalFeedback(null)
     onSwitchToStealth()
@@ -292,7 +278,7 @@ export function AreneScreen({
         </div>
       </header>
 
-      {/* CENTER: Synchronized Soundwave + Ephemeral Text in Stealth Mode */}
+      {/* CENTER: Synchronized Soundwave + Herr Weber Dialogue (both modes) + Discreet Replay */}
       <section
         aria-live="polite"
         className="relative my-auto flex flex-col items-center justify-center px-2 text-center"
@@ -339,37 +325,60 @@ export function AreneScreen({
           })}
         </div>
 
-        {/* Ephemeral NPC Line (Stealth Mode) or Live Voice Capture (Vocal Mode) */}
-        <div className="mt-6 min-h-[76px] max-w-[340px]">
+        {/* Herr Weber Written Line (shown in BOTH Stealth & Vocal modes as browser-TTS safety net) */}
+        <div className="mt-6 flex min-h-[96px] max-w-[340px] flex-col items-center">
           {isLoading ? (
             <p className="font-mono text-xs tracking-wider text-slate-400">...</p>
-          ) : playMode === 'stealth' ? (
-            <p
-              id="arena-ephemeral-dialogue"
-              style={{
-                opacity: textOpacity,
-                filter:
-                  textOpacity < 0.5
-                    ? `blur(${((0.5 - textOpacity) * 3.5).toFixed(1)}px)`
-                    : 'none',
-              }}
-              className="text-lg leading-snug font-medium tracking-tight text-slate-100 transition-[opacity,filter] duration-150 select-none"
-            >
-              « {currentTurn.dialogue_de} »
-            </p>
-          ) : isPlayerSpeaking || isHoldingTalk ? (
-            <p
-              id="arena-live-transcript"
-              className="text-base leading-snug font-medium text-emerald-200/95"
-            >
-              {liveTranscript ? `« ${liveTranscript} »` : 'Écoute en allemand (de-DE)...'}
-            </p>
-          ) : vocalFeedback && !vocalFallbackRequired ? (
-            <p className="font-mono text-xs text-amber-300/90">{vocalFeedback}</p>
-          ) : null}
+          ) : (
+            <>
+              <p
+                id="arena-ephemeral-dialogue"
+                style={{
+                  opacity: playMode === 'vocal' ? Math.max(0.28, textOpacity) : textOpacity,
+                  filter:
+                    playMode === 'stealth' && textOpacity < 0.5
+                      ? `blur(${((0.5 - textOpacity) * 3.5).toFixed(1)}px)`
+                      : 'none',
+                }}
+                className="text-lg leading-snug font-medium tracking-tight text-slate-100 transition-[opacity,filter] duration-150 select-none"
+              >
+                « {currentTurn.dialogue_de} »
+              </p>
+
+              {/* Discreet Replay Button */}
+              {!isClosingBeat && (
+                <button
+                  id="btn-replay-dialogue"
+                  type="button"
+                  onClick={onReplayDialogue}
+                  aria-label="Réécouter la réplique de Herr Weber"
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 font-mono text-[10.5px] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200 active:scale-95"
+                >
+                  <Volume2
+                    className={`h-3 w-3 ${isNpcSpeaking ? 'animate-pulse text-sky-300' : 'text-slate-400'}`}
+                  />
+                  <span>Réécouter</span>
+                </button>
+              )}
+
+              {/* Live Voice Capture Preview (Mode Vocal) */}
+              {playMode === 'vocal' && isPlayerSpeaking && (
+                <p
+                  id="arena-live-transcript"
+                  className="mt-3 text-sm leading-snug font-medium text-emerald-300/95"
+                >
+                  {liveTranscript ? `« ${liveTranscript} »` : 'Écoute en allemand (de-DE)...'}
+                </p>
+              )}
+
+              {playMode === 'vocal' && !isPlayerSpeaking && vocalFeedback && !vocalFallbackRequired && (
+                <p className="mt-3 font-mono text-[11px] text-amber-300/90">{vocalFeedback}</p>
+              )}
+            </>
+          )}
         </div>
 
-        {/* Clean fallback banner if Push-to-Talk is unsupported or mic permission refused */}
+        {/* Clean fallback banner if Tap-to-Talk is unsupported or mic permission refused */}
         {vocalFallbackRequired && vocalFeedback && (
           <div className="noir-glass-heavy mt-3 w-full max-w-[350px] rounded-xl p-3.5 text-left">
             <p className="text-xs leading-relaxed text-amber-200">{vocalFeedback}</p>
@@ -417,7 +426,7 @@ export function AreneScreen({
 
       {/* BOTTOM THUMB ZONE: Strictly 2 Interactive Controls */}
       <footer className="relative z-40 space-y-2.5">
-        {/* Control 1: Rapid Stealth Input + Always-visible Tactile Send Button OR Push-to-Talk Button */}
+        {/* Control 1: Rapid Stealth Input + Always-visible Send Button OR Tap-to-Talk Button */}
         {playMode === 'stealth' ? (
           <form onSubmit={handleSubmit} className="relative flex items-center">
             <input
@@ -452,24 +461,21 @@ export function AreneScreen({
           <button
             id="btn-vocal-talk"
             type="button"
-            onPointerDown={handleVocalPointerDown}
-            onContextMenu={(e) => e.preventDefault()}
+            onClick={handleVocalToggle}
             disabled={isLoading || isClosingBeat}
-            aria-pressed={isHoldingTalk || isPlayerSpeaking}
-            className={`no-touch-callout flex w-full items-center justify-center gap-2.5 rounded-xl border py-3.5 text-sm font-semibold tracking-wide transition-all disabled:opacity-50 ${
-              isHoldingTalk || isPlayerSpeaking
+            aria-pressed={isPlayerSpeaking}
+            className={`flex w-full items-center justify-center gap-2.5 rounded-xl border py-3.5 text-sm font-semibold tracking-wide transition-all active:scale-[0.99] disabled:opacity-50 ${
+              isPlayerSpeaking
                 ? 'border-emerald-400/50 bg-emerald-950/60 text-emerald-100 shadow-inner'
-                : 'noir-glass text-slate-100 hover:bg-white/[0.08] active:scale-[0.99]'
+                : 'noir-glass text-slate-100 hover:bg-white/[0.08]'
             }`}
           >
-            <Mic
-              className={`h-4 w-4 ${
-                isHoldingTalk || isPlayerSpeaking
-                  ? 'animate-pulse text-emerald-300'
-                  : 'text-sky-300'
-              }`}
-            />
-            <span>{isHoldingTalk || isPlayerSpeaking ? 'RELÂCHER POUR ENVOYER' : 'MAINTENIR POUR PARLER'}</span>
+            {isPlayerSpeaking ? (
+              <Square className="h-3.5 w-3.5 fill-emerald-300 text-emerald-300" />
+            ) : (
+              <Mic className="h-4 w-4 text-sky-300" />
+            )}
+            <span>{isPlayerSpeaking ? 'APPUYER POUR ENVOYER' : 'APPUYER POUR PARLER'}</span>
           </button>
         )}
 

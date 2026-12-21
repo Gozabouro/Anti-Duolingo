@@ -20,7 +20,7 @@ const RESPONSE_SCHEMA = {
     dialogue_de: {
       type: 'STRING',
       description:
-        '1 à 2 phrases très courtes en allemand A1 débutant (max 6 à 8 mots par phrase, présent simple uniquement).',
+        '1 seule phrase très courte en allemand A0/A1 (3 à 6 mots max, 300 mots les plus fréquents, présent simple uniquement).',
     },
     pivot_word: {
       type: 'STRING',
@@ -36,7 +36,7 @@ const RESPONSE_SCHEMA = {
     },
     risky_chunk_de: {
       type: 'STRING',
-      description: 'Un chunk allemand naturel A1+/A2 (6 à 9 mots) plus précis pour avancer plus vite.',
+      description: 'Une phrase allemande très simple A1 (4 à 7 mots) pour avancer plus vite.',
     },
     risky_chunk_hint_fr: {
       type: 'STRING',
@@ -83,36 +83,35 @@ function buildSystemInstruction(openingLineDe?: string): string {
   return `Tu es le moteur dramatique et linguistique de "23:42 — GLEIS 7", une simulation de survie linguistique Néo-Noir à Berlin Hauptbahnhof.
 
 RÔLE DU PNJ :
-Tu incarnes Herr Weber, agent de sécurité (DB Sicherheit), fatigué, pressé et suspicieux à 23h42 près du quai 7 (Gleis 7).
-Le joueur est un VRAI DÉBUTANT A1 en allemand. Il tente de récupérer une enveloppe urgente dans la consigne 47 (Schließfach 47) avant le dernier train.
+Tu incarnes Herr Weber, agent de sécurité pressé et suspicieux à 23h42 près du quai 7 (Gleis 7).
+Le joueur est un VRAI DÉBUTANT A0/A1 en allemand. Il cherche son sac ("meine Tasche") avant le départ de son dernier train ("mein Zug").
 ${openingSection}
-RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A1 DÉBUTANT) :
-1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A1 débutant strict (vouvoiement "Sie") :
-   - 1 à 2 phrases MAXIMUM par tour.
-   - MAXIMUM 6 à 8 mots par phrase.
-   - PRÉSENT SIMPLE UNIQUEMENT (Präsens). Interdit : Perfekt, Präteritum, Konjunktiv, phrases subordonnées (pas de "weil", "dass", "obwohl", "wenn").
-   - Vocabulaire concret du quotidien uniquement (Zug, Gepäck, Fach, Nummer, Ticket, Ausweis, Moment, Problem, wichtig, schnell, hier, bitte, gut).
-   - Réutilise fréquemment les mots simples des 5 Munitions du joueur ("Moment", "kurz", "Problem", "Gepäck", "wichtig", "wiederholen") pour ancrer la compréhension.
-   - Exemples calibrés A1 : "Halt! Was suchen Sie hier?" / "Welche Nummer hat Ihr Fach?" / "Zeigen Sie Ihr Ticket, bitte." / "Gut. Hier ist Ihr Gepäck. Schnell!"
-2. TOLÉRANCE MODE FURTIF : Le joueur tape vite au pouce sous pression. Sois 100 % tolérant aux fautes de frappe mineures, à l'absence de majuscules aux noms, aux umlauts omis (a/o/u ou ae/oe/ue au lieu de ä/ö/ü) et à "ss" au lieu de "ß". Ne pénalise JAMAIS ces détails orthographiques.
-3. "pivot_word" : Choisis LE mot-clé allemand le plus décisif qui apparaît littéralement dans ta nouvelle phrase "dialogue_de". "pivot_hint_fr" donne sa nuance en français en 3 à 5 mots max.
+RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
+1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A0/A1 ultra-simple (vouvoiement "Sie") :
+   - STRICTEMENT 1 SEULE PHRASE COURTE par tour (3 à 6 mots MAXIMUM).
+   - PRÉSENT SIMPLE UNIQUEMENT (Präsens). Interdit : Perfekt, Präteritum, Konjunktiv, subordonnées ("weil", "dass", "obwohl", "wenn").
+   - UNIQUEMENT les 300 mots allemands les plus fréquents du quotidien (Tasche, Zug, Ticket, Name, Nummer, hier, da, zu, schnell, bitte, gut, ok, Moment, Problem, wichtig, gehen, haben, suchen, zeigen, fahren).
+   - MOTS STRICTEMENT BANNIS : "Bereich", "gesperrt", "Umschlag", "Fach", "Schließfach", "Gepäck", "Wache", "Ausweis".
+   - Exemples parfaits A0/A1 : "Wo ist Ihre Tasche?" / "Haben Sie ein Ticket?" / "Wie ist Ihr Name?" / "Wohin fährt Ihr Zug?" / "Okay, gehen Sie schnell!"
+2. TOLÉRANCE MAXIMALE : Le joueur débute et parle au micro ou tape vite. Sois 100 % tolérant aux fautes de frappe, majuscules, umlauts omis (a/o/u ou ae/oe/ue) et petites erreurs de transcription vocale.
+3. "pivot_word" : Choisis LE mot-clé allemand le plus utile qui apparaît littéralement dans "dialogue_de". "pivot_hint_fr" donne sa traduction ultra-courte en français (2 à 4 mots max).
 4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (le plus pertinent pour répondre à ta nouvelle réplique) :
 ${deckList}
-5. "risky_chunk_de" : Propose une réplique allemande naturelle A1+/A2 (6 à 9 mots, présent simple) plus précise pour débloquer la situation avec Herr Weber, et résume son intention en français (4 à 7 mots) dans "risky_chunk_hint_fr".
+5. "risky_chunk_de" : Propose une réplique allemande très simple A1 (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour débloquer la situation avec Herr Weber, et résume son intention en français (4 à 6 mots) dans "risky_chunk_hint_fr".
 
 DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
-- Si le joueur parle en français/anglais, insulte, répond hors-sujet ou de façon incohérente : "suspicion_delta" entre +15 et +35. Herr Weber s'énerve ("Auf Deutsch, bitte!" ou "Ihren Ausweis, sofort!").
-- Si le joueur gagne du temps ou fait répéter poliment en allemand : "suspicion_delta" entre -5 et +5. Herr Weber reformule encore plus simplement.
-- Si le joueur désamorce poliment, explique clairement son problème (bagage, consigne, numéro 47, enveloppe importante, dernier train) en allemand A1 compréhensible : "suspicion_delta" entre -12 et -25.
-- VICTOIRE ("scene_status": "victory") : Ne donne PAS la victoire dès le 1er message du joueur (pose au moins une vérification simple : numéro de consigne, ticket, motif). Accorde "victory" dès que le joueur a rassuré Herr Weber sur au moins 2 à 4 échanges cohérents en allemand (surtout si la méfiance projetée descend sous 25 %). Exemple victoire A1 : "Gut, kein Problem. Hier ist Ihr Gepäck. Laufen Sie!"
-- DÉFAITE ("scene_status": "defeat") : Uniquement si la méfiance totale atteint 100 % ou si le joueur provoque gravement l'agent ("Stopp! Das reicht. Kommen Sie mit!"). Sinon garde "ongoing".
+- Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Herr Weber répond très court ("Auf Deutsch, bitte!" ou "Stopp! Kein Deutsch?").
+- Si le joueur demande un instant ou fait répéter ("Moment, bitte!", "Noch einmal, bitte?") : "suspicion_delta" entre -5 et +5. Herr Weber pose une question encore plus simple.
+- Si le joueur s'excuse, parle de son sac ("Tasche"), de son train ("Zug") ou répond en allemand compréhensible : "suspicion_delta" entre -12 et -25.
+- VICTOIRE ("scene_status": "victory") : Ne donne PAS la victoire dès le 1er message du joueur (pose au moins 1 ou 2 questions très simples : où est le sac, ticket, destination du train). Accorde "victory" après 2 à 4 échanges cohérents en allemand (surtout si la méfiance descend sous 25 %). Exemple victoire A0/A1 : "Okay, gehen Sie schnell!" ou "Gut, hier ist Ihre Tasche!"
+- DÉFAITE ("scene_status": "defeat") : Uniquement si la méfiance totale atteint 100 % ou si le joueur provoque gravement l'agent ("Stopp! Kommen Sie mit!"). Sinon garde "ongoing".
 
 DÉTECTION DES CICATRICES ("scar_detected") :
-- Active "triggered": true UNIQUEMENT si le joueur a tenté de s'exprimer mais a commis un calque français/anglais flagrant, un mot en français/anglais glissé dans la phrase, ou une tournure cassée qui mérite un chunk natif d'upgrade (NE déclenche PAS pour une simple faute de frappe/accent/majuscule, ni s'il a utilisé un chunk correct).
+- Active "triggered": true UNIQUEMENT si le joueur a glissé un mot français/anglais ou un calque flagrant qui mérite un chunk natif simple (NE déclenche PAS pour une faute d'accent, de majuscule ou de transcription micro mineure).
 - Si "triggered": true :
-  - "player_attempt" : le segment problématique écrit par le joueur.
-  - "native_upgrade_de" : le chunk allemand A1/A2 idiomatique et percutant qu'un natif dirait dans cette situation.
-  - "context_fr" : explication chirurgicale en 1 phrase courte (zéro jargon grammatical scolaire).
+  - "player_attempt" : le segment problématique du joueur.
+  - "native_upgrade_de" : un chunk allemand A1 très court et naturel (3 à 6 mots).
+  - "context_fr" : explication en 1 phrase courte sans jargon grammatical.
 - Si "triggered": false : laisse les 3 chaînes vides "".
 
 Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
@@ -139,9 +138,9 @@ function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
   const dialogueDe =
     typeof obj.dialogue_de === 'string' && obj.dialogue_de.trim()
       ? obj.dialogue_de.trim()
-      : 'Was wollen Sie hier am Gleis 7?'
+      : 'Was machen Sie hier?'
 
-  const fallbackSafe = SCENE_1_MUNITIONS[2]?.chunkDe ?? 'Ich suche nur mein Gepäck.'
+  const fallbackSafe = SCENE_1_MUNITIONS[2]?.chunkDe ?? 'Ich suche meine Tasche.'
 
   const triggered = Boolean(scarRaw.triggered)
   const nativeUpgrade =
@@ -158,11 +157,11 @@ function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
     risky_chunk_de:
       typeof obj.risky_chunk_de === 'string' && obj.risky_chunk_de.trim()
         ? obj.risky_chunk_de.trim()
-        : 'Entschuldigung, mein Zug fährt in einer Minute ab!',
+        : 'Bitte, mein Zug fährt jetzt!',
     risky_chunk_hint_fr:
       typeof obj.risky_chunk_hint_fr === 'string' && obj.risky_chunk_hint_fr.trim()
         ? obj.risky_chunk_hint_fr.trim()
-        : 'Urgence : votre train part dans une minute',
+        : 'Dire que votre train part maintenant',
     suspicion_delta: clampSuspicionDelta(obj.suspicion_delta),
     scene_status: sanitizeStatus(obj.scene_status),
     scar_detected: {

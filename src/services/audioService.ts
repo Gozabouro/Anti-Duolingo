@@ -4,13 +4,16 @@
  * Architecture:
  * - Station Ambience: procedural Web Audio API night train station hum + BiquadFilterNode low-pass for Bullet-Time.
  * - TTS: modular TTSProvider interface (default: browser speechSynthesis de-DE, ready for ElevenLabs v2 swap).
- * - STT Push-to-Talk: Web Speech API (SpeechRecognition / webkitSpeechRecognition) in de-DE.
+ * - STT Tap-to-Talk: Web Speech API (SpeechRecognition / webkitSpeechRecognition) in de-DE,
+ *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
  */
 
 export interface SpeakOptions {
   lang?: string
   rate?: number
   pitch?: number
+  /** When true, invoke speechSynthesis synchronously inside the caller's click gesture (unlocks Android autoplay). */
+  immediate?: boolean
   onStart?: () => void
   onEnd?: () => void
 }
@@ -95,27 +98,39 @@ class BrowserSpeechTTSProvider implements TTSProvider {
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.refreshVoices()
-      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+      const handleVoicesChanged = () => {
         this.refreshVoices()
-      })
+      }
+      if (typeof window.speechSynthesis.addEventListener === 'function') {
+        window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged)
+      }
+      window.speechSynthesis.onvoiceschanged = handleVoicesChanged
     }
   }
 
   private refreshVoices(): void {
     try {
-      this.cachedVoices = window.speechSynthesis.getVoices()
+      const voices = window.speechSynthesis.getVoices()
+      if (voices.length > 0) {
+        this.cachedVoices = voices
+      }
     } catch {
-      this.cachedVoices = []
+      // Ignore browser voice enumeration errors
     }
   }
 
   private pickGermanVoice(targetLang: string): SpeechSynthesisVoice | null {
+    // Always re-query if cache is empty (Android Chrome often populates voices lazily)
     if (this.cachedVoices.length === 0) {
       this.refreshVoices()
     }
+    if (this.cachedVoices.length === 0) {
+      return null
+    }
+
     const normalizedTarget = targetLang.toLowerCase()
     const exactVoices = this.cachedVoices.filter(
-      (v) => v.lang.toLowerCase() === normalizedTarget,
+      (v) => v.lang.toLowerCase() === normalizedTarget || v.lang.toLowerCase().replace('_', '-') === normalizedTarget,
     )
     const germanVoices =
       exactVoices.length > 0
@@ -156,9 +171,24 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       return
     }
 
-    this.stop()
+    // Invalidate any previous utterance callback chain
+    this.activeUtteranceId += 1
+    this.clearFallbackTimer()
 
-    const utteranceId = ++this.activeUtteranceId
+    try {
+      // On Android Chrome, only cancel if something is actively speaking/pending
+      // to avoid dropping the utterance queued synchronously right after.
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel()
+      }
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume()
+      }
+    } catch {
+      // Ignore cancel/resume quirks
+    }
+
+    const utteranceId = this.activeUtteranceId
     const lang = options.lang ?? 'de-DE'
     const rate = options.rate ?? 0.9
     const pitch = options.pitch ?? 0.96
@@ -169,6 +199,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     utterance.pitch = pitch
     utterance.volume = 1
 
+    // Pick de-DE voice if already loaded; never block playback if getVoices() is still empty
     const voice = this.pickGermanVoice(lang)
     if (voice) {
       utterance.voice = voice
@@ -193,7 +224,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     try {
       window.speechSynthesis.speak(utterance)
       // Safety guard in case mobile browser omits onend
-      const maxDurationMs = Math.max(4500, cleanText.length * 140)
+      const maxDurationMs = Math.max(4500, cleanText.length * 160)
       this.fallbackTimerId = window.setTimeout(finishOnce, maxDurationMs)
     } catch {
       finishOnce()
@@ -205,7 +236,9 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     this.clearFallbackTimer()
     if (this.isSupported()) {
       try {
-        window.speechSynthesis.cancel()
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel()
+        }
       } catch {
         // Ignore browser speechSynthesis cancel errors
       }
@@ -258,12 +291,11 @@ class StationAmbienceEngine {
       let lastOut = 0
       for (let i = 0; i < length; i++) {
         const white = Math.random() * 2 - 1
-        // Smooth brownian integration for cavern air / distant train hall wash
         lastOut = (lastOut + 0.024 * white) / 1.024
         data[i] = lastOut * 2.4
       }
 
-      // Crossfade loop seam (last 0.15s blended with start) for click-free infinite loop
+      // Crossfade loop seam for click-free infinite loop
       const fadeSamples = Math.min(Math.floor(sampleRate * 0.15), Math.floor(length / 4))
       for (let i = 0; i < fadeSamples; i++) {
         const t = i / fadeSamples
@@ -289,7 +321,6 @@ class StationAmbienceEngine {
 
     const now = ctx.currentTime
 
-    // Shared Bullet-Time Low-Pass BiquadFilterNode
     const bulletFilter = ctx.createBiquadFilter()
     bulletFilter.type = 'lowpass'
     bulletFilter.frequency.setValueAtTime(NORMAL_FILTER_HZ, now)
@@ -302,7 +333,6 @@ class StationAmbienceEngine {
     bulletFilter.connect(masterGain)
     masterGain.connect(ctx.destination)
 
-    // Layer 1: Cavernous night station air / distant rail rumble
     const noiseSource = ctx.createBufferSource()
     noiseSource.buffer = this.createStationNoiseBuffer(ctx)
     noiseSource.loop = true
@@ -319,7 +349,6 @@ class StationAmbienceEngine {
     hallShapeFilter.connect(noiseGain)
     noiseGain.connect(bulletFilter)
 
-    // Layer 2: Subtle 55 Hz + 110.4 Hz station fluorescent / transformer night hum
     const humOscA = ctx.createOscillator()
     humOscA.type = 'sine'
     humOscA.frequency.setValueAtTime(55, now)
@@ -335,7 +364,6 @@ class StationAmbienceEngine {
     humOscB.connect(humGain)
     humGain.connect(bulletFilter)
 
-    // Layer 3: Very slow LFO breathing on the hall bandpass frequency (distant air drafts)
     const lfoOsc = ctx.createOscillator()
     lfoOsc.type = 'sine'
     lfoOsc.frequency.setValueAtTime(0.09, now)
@@ -442,17 +470,21 @@ class StationAmbienceEngine {
 }
 
 /* ============================================================================
- * 3. PUSH-TO-TALK SPEECH RECOGNITION (Web Speech API de-DE)
+ * 3. TAP-TO-TALK SPEECH RECOGNITION (Web Speech API de-DE, Android-hardened)
  * ========================================================================== */
 
-class PushToTalkEngine {
+const STOP_SAFETY_TIMEOUT_MS = 1500
+const POST_MIC_TTS_COOLDOWN_MS = 250
+
+class TapToTalkEngine {
   private recognition: SpeechRecognitionLike | null = null
   private isListening = false
   private shouldEmitResult = false
-  private finalizedTranscript = ''
-  private interimTranscript = ''
+  private hasEmittedFinal = false
+  private latestTranscript = ''
   private callbacks: PushToTalkCallbacks = {}
   private stopSafetyTimerId: number | null = null
+  private lastMicStoppedAt = 0
 
   private getConstructor(): SpeechRecognitionConstructor | null {
     if (typeof window === 'undefined') return null
@@ -466,30 +498,51 @@ class PushToTalkEngine {
     }
   }
 
-  private getCombinedTranscript(): string {
-    return `${this.finalizedTranscript} ${this.interimTranscript}`.replace(/\s+/g, ' ').trim()
+  private finalizeSession(emitResult: boolean): void {
+    this.clearStopSafetyTimer()
+    this.lastMicStoppedAt = Date.now()
+    this.isListening = false
+    this.recognition = null
+    this.callbacks.onListeningChange?.(false)
+
+    if (emitResult && this.shouldEmitResult && !this.hasEmittedFinal) {
+      this.hasEmittedFinal = true
+      this.shouldEmitResult = false
+      const transcriptToSend = this.latestTranscript.trim()
+      this.latestTranscript = ''
+      this.callbacks.onFinalResult?.(transcriptToSend)
+    } else {
+      this.shouldEmitResult = false
+      this.latestTranscript = ''
+    }
   }
 
   isSupported(): boolean {
     return this.getConstructor() !== null
   }
 
+  getMsSinceLastMicStop(): number {
+    if (this.lastMicStoppedAt === 0) return Number.POSITIVE_INFINITY
+    return Date.now() - this.lastMicStoppedAt
+  }
+
   start(callbacks: PushToTalkCallbacks): boolean {
     const RecognitionCtor = this.getConstructor()
     if (!RecognitionCtor) {
+      callbacks.onListeningChange?.(false)
       callbacks.onError?.(
         'Reconnaissance vocale non supportée sur ce navigateur. Basculez en Mode Furtif.',
       )
       return false
     }
 
-    // Cancel any leftover session silently before starting a fresh hold
+    // Cancel any leftover session cleanly before starting
     this.cancel()
 
     this.callbacks = callbacks
-    this.finalizedTranscript = ''
-    this.interimTranscript = ''
+    this.latestTranscript = ''
     this.shouldEmitResult = true
+    this.hasEmittedFinal = false
 
     const recognition = new RecognitionCtor()
     recognition.lang = 'de-DE'
@@ -498,11 +551,14 @@ class PushToTalkEngine {
     recognition.maxAlternatives = 1
 
     recognition.onstart = () => {
+      if (this.recognition !== recognition) return
       this.isListening = true
       this.callbacks.onListeningChange?.(true)
     }
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
+      if (this.recognition !== recognition) return
+
       let finalChunk = ''
       let interimChunk = ''
 
@@ -518,12 +574,25 @@ class PushToTalkEngine {
         }
       }
 
-      this.finalizedTranscript = finalChunk.trim()
-      this.interimTranscript = interimChunk.trim()
-      this.callbacks.onTranscriptUpdate?.(this.getCombinedTranscript())
+      const cleanFinal = finalChunk.trim()
+      const cleanInterim = interimChunk.trim()
+      const combined = `${cleanFinal} ${cleanInterim}`.replace(/\s+/g, ' ').trim()
+      const candidate = combined || cleanFinal || cleanInterim
+
+      // Never overwrite a captured transcript with an empty trailing Android event
+      if (candidate) {
+        this.latestTranscript = candidate
+        this.callbacks.onTranscriptUpdate?.(candidate)
+      }
     }
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
+      if (this.recognition !== recognition) return
+
+      this.lastMicStoppedAt = Date.now()
+      this.isListening = false
+      this.callbacks.onListeningChange?.(false)
+
       if (event.error === 'aborted') {
         return
       }
@@ -540,43 +609,50 @@ class PushToTalkEngine {
         return
       }
       if (event.error === 'no-speech') {
-        // Handled cleanly on release
+        // Let onend handle clean termination without leaving button green
         return
       }
-      this.callbacks.onError?.('Capture vocale interrompue. Maintenez PARLER et réessayez.')
+      // If we already captured text before a minor error, still allow onend to deliver it
+      if (!this.latestTranscript.trim()) {
+        this.shouldEmitResult = false
+        this.callbacks.onError?.('Capture vocale interrompue. Appuyez pour réessayer.')
+      }
     }
 
     recognition.onend = () => {
-      this.clearStopSafetyTimer()
-      this.isListening = false
-      this.callbacks.onListeningChange?.(false)
-
-      const transcript = this.getCombinedTranscript()
-      const emit = this.shouldEmitResult
-      this.shouldEmitResult = false
-      this.recognition = null
-
-      if (emit) {
-        this.callbacks.onFinalResult?.(transcript)
-      }
+      if (this.recognition !== recognition) return
+      this.finalizeSession(true)
     }
 
     this.recognition = recognition
 
     try {
       recognition.start()
+      this.isListening = true
+      this.callbacks.onListeningChange?.(true)
       return true
     } catch {
       this.recognition = null
       this.isListening = false
       this.shouldEmitResult = false
+      this.callbacks.onListeningChange?.(false)
       this.callbacks.onError?.('Impossible de démarrer le micro. Réessayez.')
       return false
     }
   }
 
   stop(): void {
-    if (!this.recognition) return
+    this.lastMicStoppedAt = Date.now()
+    // Reset visual recording state immediately on stop tap so the button can never stay stuck green
+    this.isListening = false
+    this.callbacks.onListeningChange?.(false)
+
+    if (!this.recognition) {
+      if (this.shouldEmitResult && !this.hasEmittedFinal && this.latestTranscript.trim()) {
+        this.finalizeSession(true)
+      }
+      return
+    }
 
     this.clearStopSafetyTimer()
     const currentRecognition = this.recognition
@@ -584,27 +660,29 @@ class PushToTalkEngine {
     try {
       currentRecognition.stop()
     } catch {
-      // Fall back to immediate flush if stop throws
+      this.finalizeSession(true)
+      return
     }
 
-    // Safety fallback if a mobile browser delays onend after stop()
+    // 1.5s safety timeout guarantees clean release + transcript delivery if Android Chrome omits onend
     this.stopSafetyTimerId = window.setTimeout(() => {
       if (this.recognition !== currentRecognition) return
-      const transcript = this.getCombinedTranscript()
-      const emit = this.shouldEmitResult
-      this.shouldEmitResult = false
-      this.isListening = false
-      this.recognition = null
-      this.callbacks.onListeningChange?.(false)
-      if (emit) {
-        this.callbacks.onFinalResult?.(transcript)
+      try {
+        currentRecognition.abort()
+      } catch {
+        // Ignore abort errors
       }
-    }, 900)
+      this.finalizeSession(true)
+    }, STOP_SAFETY_TIMEOUT_MS)
   }
 
   cancel(): void {
     this.clearStopSafetyTimer()
+    this.lastMicStoppedAt = Date.now()
     this.shouldEmitResult = false
+    this.hasEmittedFinal = false
+    this.latestTranscript = ''
+
     if (this.recognition) {
       const current = this.recognition
       this.recognition = null
@@ -614,6 +692,7 @@ class PushToTalkEngine {
         // Ignore abort errors
       }
     }
+
     if (this.isListening) {
       this.isListening = false
       this.callbacks.onListeningChange?.(false)
@@ -627,16 +706,25 @@ class PushToTalkEngine {
 
 let ttsProvider: TTSProvider = new BrowserSpeechTTSProvider()
 const ambienceEngine = new StationAmbienceEngine()
-const pushToTalkEngine = new PushToTalkEngine()
+const tapToTalkEngine = new TapToTalkEngine()
+let pendingSpeakTimerId: number | null = null
+
+function clearPendingSpeakTimer(): void {
+  if (pendingSpeakTimerId !== null) {
+    window.clearTimeout(pendingSpeakTimerId)
+    pendingSpeakTimerId = null
+  }
+}
 
 export const audioService = {
   /** Swap TTS implementation (e.g. ElevenLabs provider in v2). */
   setTTSProvider(provider: TTSProvider): void {
+    clearPendingSpeakTimer()
     ttsProvider.stop()
     ttsProvider = provider
   },
 
-  /** Start/resume night train station procedural ambience (call on user click). */
+  /** Start/resume night train station procedural ambience (call synchronously on user click). */
   startStationAmbience(): void {
     ambienceEngine.start()
   },
@@ -651,45 +739,72 @@ export const audioService = {
     ambienceEngine.stop()
   },
 
-  /** Speak German text via active TTS provider (default: de-DE at 0.90x for A1 clarity). */
-  speakGerman(text: string, options?: SpeakOptions): void {
-    ttsProvider.speak(text, {
+  /**
+   * Speak German text via active TTS provider (default: de-DE at 0.90x for A1 clarity).
+   * - If `options.immediate` is true (direct click handler), executes synchronously to unlock Android autoplay.
+   * - Otherwise respects a 250ms post-mic cooldown so Android releases microphone audio focus first.
+   */
+  speakGerman(text: string, options: SpeakOptions = {}): void {
+    clearPendingSpeakTimer()
+
+    const mergedOptions: SpeakOptions = {
       lang: 'de-DE',
       rate: 0.9,
       pitch: 0.96,
       ...options,
-    })
+    }
+
+    if (options.immediate) {
+      ttsProvider.speak(text, mergedOptions)
+      return
+    }
+
+    const elapsedSinceMic = tapToTalkEngine.getMsSinceLastMicStop()
+    const remainingCooldown = POST_MIC_TTS_COOLDOWN_MS - elapsedSinceMic
+
+    if (remainingCooldown > 0) {
+      pendingSpeakTimerId = window.setTimeout(() => {
+        pendingSpeakTimerId = null
+        ttsProvider.speak(text, mergedOptions)
+      }, remainingCooldown)
+      return
+    }
+
+    ttsProvider.speak(text, mergedOptions)
   },
 
   /** Stop any active TTS playback immediately. */
   stopSpeaking(): void {
+    clearPendingSpeakTimer()
     ttsProvider.stop()
   },
 
-  /** Check whether browser Push-to-Talk SpeechRecognition is available. */
+  /** Check whether browser Tap-to-Talk SpeechRecognition is available. */
   isPushToTalkSupported(): boolean {
-    return pushToTalkEngine.isSupported()
+    return tapToTalkEngine.isSupported()
   },
 
-  /** Begin listening in de-DE while the player holds the PARLER button. */
+  /** Begin listening in de-DE (1st tap on APPUYER POUR PARLER). */
   startPushToTalk(callbacks: PushToTalkCallbacks): boolean {
+    clearPendingSpeakTimer()
     ttsProvider.stop()
-    return pushToTalkEngine.start(callbacks)
+    return tapToTalkEngine.start(callbacks)
   },
 
-  /** Stop listening on release and deliver captured transcript via onFinalResult. */
+  /** Stop listening (2nd tap on APPUYER POUR ENVOYER) and deliver captured transcript. */
   stopPushToTalk(): void {
-    pushToTalkEngine.stop()
+    tapToTalkEngine.stop()
   },
 
   /** Abort listening without sending any transcript. */
   cancelPushToTalk(): void {
-    pushToTalkEngine.cancel()
+    tapToTalkEngine.cancel()
   },
 
   /** Cleanly halt all audio subsystems (when leaving the Arena). */
   stopAll(): void {
-    pushToTalkEngine.cancel()
+    clearPendingSpeakTimer()
+    tapToTalkEngine.cancel()
     ttsProvider.stop()
     ambienceEngine.stop()
   },

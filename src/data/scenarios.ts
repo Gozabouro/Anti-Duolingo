@@ -12,8 +12,8 @@ export const SCENE_1_CONFIG = {
   initialBulletTimeCharges: 3,
   bulletTimeSlowFactor: 0.1,
   briefLines: [
-    'Enveloppe bloquée en consigne 47. Dernier train dans 90 secondes.',
-    'Herr Weber, agent de sécurité à cran, vous barre le quai.',
+    'Votre sac est bloqué près du quai 7. Dernier train dans 90 secondes.',
+    'Herr Weber, agent de sécurité à cran, vous barre le passage.',
     'Calmez sa méfiance et passez avant la fermeture des portes.',
   ],
 }
@@ -22,59 +22,43 @@ export const SCENE_1_MUNITIONS: MunitionChunk[] = [
   {
     id: 'stall',
     tacticalTagFr: 'Gagner du temps',
-    chunkDe: 'Moment mal, ich schaue kurz...',
-    meaningFr: 'Attendez, je regarde vite fait...',
+    chunkDe: 'Moment, bitte!',
+    meaningFr: "Un instant, s'il vous plaît !",
   },
   {
     id: 'defuse',
     tacticalTagFr: 'Désamorcer',
-    chunkDe: 'Kein Problem, mein Fehler.',
-    meaningFr: "Pas de problème, c'est ma faute.",
+    chunkDe: 'Tut mir leid!',
+    meaningFr: 'Je suis désolé(e) !',
   },
   {
     id: 'explain',
     tacticalTagFr: 'Expliquer',
-    chunkDe: 'Ich suche nur mein Gepäck.',
-    meaningFr: 'Je cherche juste mon bagage.',
+    chunkDe: 'Ich suche meine Tasche.',
+    meaningFr: 'Je cherche mon sac.',
   },
   {
     id: 'insist',
     tacticalTagFr: 'Insister poliment',
-    chunkDe: 'Es ist wirklich wichtig.',
-    meaningFr: "C'est vraiment important.",
+    chunkDe: 'Mein Zug fährt!',
+    meaningFr: 'Mon train part !',
   },
   {
     id: 'repeat',
     tacticalTagFr: 'Faire répéter',
-    chunkDe: 'Können Sie das kurz wiederholen?',
-    meaningFr: 'Pouvez-vous répéter vite fait ?',
+    chunkDe: 'Noch einmal, bitte?',
+    meaningFr: "Encore une fois, s'il vous plaît ?",
   },
 ]
 
 export const SCENE_1_OPENING_TURNS: LLMTurnResponse[] = [
   {
-    dialogue_de: 'Halt! Was machen Sie am Schließfach?',
-    pivot_word: 'Schließfach',
-    pivot_hint_fr: 'consigne automatique à bagages',
-    safe_chunk_de: 'Ich suche nur mein Gepäck.',
-    risky_chunk_de: 'Mein Schließfach klemmt. Mein Zug fährt gleich!',
-    risky_chunk_hint_fr: 'Dire que la consigne bloque avant votre train',
-    suspicion_delta: 0,
-    scene_status: 'ongoing',
-    scar_detected: {
-      triggered: false,
-      player_attempt: '',
-      native_upgrade_de: '',
-      context_fr: '',
-    },
-  },
-  {
-    dialogue_de: 'Stopp! Hier ist zu. Was suchen Sie?',
+    dialogue_de: 'Stopp! Hier ist zu! Was machen Sie hier?',
     pivot_word: 'zu',
-    pivot_hint_fr: 'fermé / bloqué',
-    safe_chunk_de: 'Kein Problem, mein Fehler.',
-    risky_chunk_de: 'Entschuldigung, mein Gepäck ist noch im Fach!',
-    risky_chunk_hint_fr: "S'excuser et dire que votre bagage est dedans",
+    pivot_hint_fr: 'fermé / accès interdit',
+    safe_chunk_de: 'Tut mir leid!',
+    risky_chunk_de: 'Bitte, ich suche meine Tasche hier!',
+    risky_chunk_hint_fr: 'Dire poliment que vous cherchez votre sac',
     suspicion_delta: 0,
     scene_status: 'ongoing',
     scar_detected: {
@@ -87,6 +71,5 @@ export const SCENE_1_OPENING_TURNS: LLMTurnResponse[] = [
 ]
 
 export function pickOpeningTurn(): LLMTurnResponse {
-  const index = Math.floor(Math.random() * SCENE_1_OPENING_TURNS.length)
-  return SCENE_1_OPENING_TURNS[index] ?? SCENE_1_OPENING_TURNS[0]
+  return SCENE_1_OPENING_TURNS[0]
 }

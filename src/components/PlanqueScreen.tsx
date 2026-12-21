@@ -1,5 +1,5 @@
 import { ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { SCENE_1_CONFIG, SCENE_1_MUNITIONS } from '../data/scenarios'
 import { audioService } from '../services/audioService'
 import type { PlayMode } from '../types/game'
@@ -24,17 +24,12 @@ export function PlanqueScreen({
   const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
   const isVoiceSupported = audioService.isPushToTalkSupported()
 
-  useEffect(() => {
-    return () => {
-      audioService.stopSpeaking()
-    }
-  }, [])
-
   const handlePlayChunk = (chunkId: string, chunkDe: string) => {
     setSpeakingChunkId(chunkId)
     audioService.speakGerman(chunkDe, {
       rate: 0.9,
       pitch: 1.0,
+      immediate: true,
       onStart: () => setSpeakingChunkId(chunkId),
       onEnd: () => {
         setSpeakingChunkId((prev) => (prev === chunkId ? null : prev))
@@ -43,7 +38,6 @@ export function PlanqueScreen({
   }
 
   const handleEnterClick = () => {
-    audioService.stopSpeaking()
     setSpeakingChunkId(null)
     onEnterArena()
   }

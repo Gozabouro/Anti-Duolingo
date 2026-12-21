@@ -97,12 +97,13 @@ export default function App() {
     }
   }, [])
 
-  const speakHerrWeberLine = useCallback((dialogueDe: string) => {
+  const speakHerrWeberLine = useCallback((dialogueDe: string, immediate = false) => {
     setDialogueAgeMs(0)
     setIsNpcSpeaking(true)
     audioService.speakGerman(dialogueDe, {
       rate: 0.9,
       pitch: 0.95,
+      immediate,
       onStart: () => {
         setIsNpcSpeaking(true)
         setDialogueAgeMs(0)
@@ -136,11 +137,13 @@ export default function App() {
       closingTimeoutRef.current = null
     }
 
-    // Unlock Web Audio API inside user gesture & start night station ambience
+    const opening = pickOpeningTurn()
+
+    // Unlock Web Audio API & Android Chrome speechSynthesis synchronously inside the user's click gesture
     audioService.startStationAmbience()
     audioService.setBulletTimeFilter(false)
+    speakHerrWeberLine(opening.dialogue_de, true)
 
-    const opening = pickOpeningTurn()
     setRemainingMs(SCENE_1_CONFIG.durationMs)
     setSuspicion(SCENE_1_CONFIG.initialSuspicion)
     setBulletTimeCharges(SCENE_1_CONFIG.initialBulletTimeCharges)
@@ -163,8 +166,6 @@ export default function App() {
     setLastFailedInput(null)
     setDefeatReason(null)
     setScreen('arene')
-
-    speakHerrWeberLine(opening.dialogue_de)
   }, [speakHerrWeberLine])
 
   // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
@@ -435,6 +436,7 @@ export default function App() {
             isClosingBeat={isClosingBeat}
             apiError={apiError}
             onSendMessage={(text) => void submitPlayerTurn(text)}
+            onReplayDialogue={() => speakHerrWeberLine(currentTurn.dialogue_de, true)}
             onStartBulletTime={handleStartBulletTime}
             onEndBulletTime={handleEndBulletTime}
             onSwitchToStealth={() => handleChangePlayMode('stealth')}
