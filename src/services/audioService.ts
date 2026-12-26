@@ -296,15 +296,31 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     return typeof window !== 'undefined' && typeof fetch === 'function' && this.apiKey.length > 0
   }
 
+  private cancelBrowserSpeechQueue(): void {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+      } catch {
+        // Ignore browser speechSynthesis cancel errors
+      }
+    }
+  }
+
   private cleanupAudio(): void {
     if (this.activeAudio) {
+      const audio = this.activeAudio
+      this.activeAudio = null
+      // Detach all handlers BEFORE clearing src so cleanup never triggers a spurious MediaError/onerror
+      audio.onplay = null
+      audio.onended = null
+      audio.onerror = null
       try {
-        this.activeAudio.pause()
-        this.activeAudio.src = ''
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
       } catch {
         // Ignore media cleanup errors
       }
-      this.activeAudio = null
     }
     if (this.activeObjectUrl) {
       URL.revokeObjectURL(this.activeObjectUrl)
@@ -325,14 +341,31 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     }
 
     this.stop()
+    this.cancelBrowserSpeechQueue()
+
     const requestId = ++this.activeRequestId
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const voiceId = ELEVENLABS_VOICE_IDS[persona]
     const controller = new AbortController()
     this.abortController = controller
 
-    const runFallbackSilently = () => {
-      if (requestId !== this.activeRequestId) return
+    // Strict fallback lock: once HTTP 200 is received or playback begins, NEVER fall back to browser TTS
+    let fallbackLocked = false
+    let finished = false
+
+    const finishOnce = () => {
+      if (finished || requestId !== this.activeRequestId) return
+      finished = true
+      this.cleanupAudio()
+      options.onEnd?.()
+    }
+
+    const runFallbackBeforePlayback = () => {
+      if (fallbackLocked || finished || requestId !== this.activeRequestId) {
+        finishOnce()
+        return
+      }
+      fallbackLocked = true
       this.cleanupAudio()
       this.fallback.speak(cleanText, options)
     }
@@ -367,9 +400,12 @@ export class ElevenLabsTTSProvider implements TTSProvider {
           console.warn(
             `[AudioService] ElevenLabs HTTP ${response.status} — silent fallback to browser TTS`,
           )
-          runFallbackSilently()
+          runFallbackBeforePlayback()
           return
         }
+
+        // HTTP 200 received: lock out browser TTS fallback permanently for this turn
+        fallbackLocked = true
 
         const audioBlob = await response.blob()
         if (requestId !== this.activeRequestId) return
@@ -379,31 +415,34 @@ export class ElevenLabsTTSProvider implements TTSProvider {
         this.activeAudio = audio
         this.activeObjectUrl = objectUrl
 
-        let finished = false
-        const finishOnce = () => {
-          if (finished || requestId !== this.activeRequestId) return
-          finished = true
-          this.cleanupAudio()
-          options.onEnd?.()
-        }
-
         audio.onplay = () => {
           if (requestId !== this.activeRequestId) return
+          fallbackLocked = true
           options.onStart?.()
         }
         audio.onended = finishOnce
         audio.onerror = () => {
-          if (requestId !== this.activeRequestId) return
-          runFallbackSilently()
+          // Never fall back to browser TTS after HTTP 200 / playback start
+          finishOnce()
         }
 
+        // Guarantee no browser speechSynthesis utterance is queued right before playing ElevenLabs
+        this.cancelBrowserSpeechQueue()
         await audio.play()
       } catch (err) {
         if (controller.signal.aborted || requestId !== this.activeRequestId) {
           return
         }
-        console.warn('[AudioService] ElevenLabs playback failed — silent fallback to browser TTS', err)
-        runFallbackSilently()
+        if (!fallbackLocked) {
+          console.warn(
+            '[AudioService] ElevenLabs fetch failed before playback — silent fallback to browser TTS',
+            err,
+          )
+          runFallbackBeforePlayback()
+        } else {
+          console.warn('[AudioService] ElevenLabs audio playback interrupted:', err)
+          finishOnce()
+        }
       }
     })()
   }
@@ -416,6 +455,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     }
     this.cleanupAudio()
     this.fallback.stop()
+    this.cancelBrowserSpeechQueue()
   }
 }
 
@@ -876,6 +916,10 @@ let ttsProvider: TTSProvider = browserTTSProvider
 const ambienceEngine = new StationAmbienceEngine()
 const tapToTalkEngine = new TapToTalkEngine()
 let pendingSpeakTimerId: number | null = null
+let speakGenerationId = 0
+let lastSpokenKey = ''
+let lastSpokenAt = 0
+const DUPLICATE_SPEAK_WINDOW_MS = 350
 
 function clearPendingSpeakTimer(): void {
   if (pendingSpeakTimerId !== null) {
@@ -887,6 +931,7 @@ function clearPendingSpeakTimer(): void {
 export const audioService = {
   /** Swap TTS implementation directly if needed. */
   setTTSProvider(provider: TTSProvider): void {
+    speakGenerationId += 1
     clearPendingSpeakTimer()
     ttsProvider.stop()
     ttsProvider = provider
@@ -916,13 +961,29 @@ export const audioService = {
 
   /**
    * Speak German text via active TTS provider (ElevenLabs flash v2.5 with silent browser fallback).
+   * - Deduplicates accidental double triggers within 350ms via generationId + lastSpokenKey.
    * - If `options.immediate` is true (direct click handler), executes synchronously.
    * - Otherwise respects a 250ms post-mic cooldown so Android releases microphone audio focus first.
    */
   speakGerman(text: string, options: SpeakOptions = {}): void {
-    clearPendingSpeakTimer()
+    const cleanText = text.trim()
+    if (!cleanText) {
+      options.onEnd?.()
+      return
+    }
 
     const persona: VoicePersona = options.voicePersona ?? 'male'
+    const spokenKey = `${persona}::${cleanText}`
+    const now = Date.now()
+    if (spokenKey === lastSpokenKey && now - lastSpokenAt < DUPLICATE_SPEAK_WINDOW_MS) {
+      return
+    }
+    lastSpokenKey = spokenKey
+    lastSpokenAt = now
+
+    const generationId = ++speakGenerationId
+    clearPendingSpeakTimer()
+
     const mergedOptions: SpeakOptions = {
       lang: 'de-DE',
       rate: 0.9,
@@ -932,7 +993,7 @@ export const audioService = {
     }
 
     if (options.immediate) {
-      ttsProvider.speak(text, mergedOptions)
+      ttsProvider.speak(cleanText, mergedOptions)
       return
     }
 
@@ -942,16 +1003,19 @@ export const audioService = {
     if (remainingCooldown > 0) {
       pendingSpeakTimerId = window.setTimeout(() => {
         pendingSpeakTimerId = null
-        ttsProvider.speak(text, mergedOptions)
+        if (generationId !== speakGenerationId) return
+        ttsProvider.speak(cleanText, mergedOptions)
       }, remainingCooldown)
       return
     }
 
-    ttsProvider.speak(text, mergedOptions)
+    ttsProvider.speak(cleanText, mergedOptions)
   },
 
   /** Stop any active TTS playback immediately. */
   stopSpeaking(): void {
+    speakGenerationId += 1
+    lastSpokenKey = ''
     clearPendingSpeakTimer()
     ttsProvider.stop()
   },
@@ -963,6 +1027,8 @@ export const audioService = {
 
   /** Begin listening in de-DE (1st tap on APPUYER POUR PARLER). */
   startPushToTalk(callbacks: PushToTalkCallbacks): boolean {
+    speakGenerationId += 1
+    lastSpokenKey = ''
     clearPendingSpeakTimer()
     ttsProvider.stop()
     return tapToTalkEngine.start(callbacks)
@@ -980,6 +1046,8 @@ export const audioService = {
 
   /** Cleanly halt all audio subsystems (when leaving the Arena). */
   stopAll(): void {
+    speakGenerationId += 1
+    lastSpokenKey = ''
     clearPendingSpeakTimer()
     tapToTalkEngine.cancel()
     ttsProvider.stop()
