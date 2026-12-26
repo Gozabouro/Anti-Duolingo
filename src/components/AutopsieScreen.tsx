@@ -189,15 +189,27 @@ export function AutopsieScreen({
             </button>
           </>
         ) : isScene1 ? (
-          <button
-            id="btn-replay-victory"
-            type="button"
-            onClick={onRewind}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>REMBOBINER LA SCÈNE</span>
-          </button>
+          <>
+            <button
+              id="btn-continue-scene2b"
+              type="button"
+              onClick={onBranchToScene2B}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+            >
+              <span>CONTINUER : HÔTEL FRIEDRICHSTRASSE (2B)</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              id="btn-replay-victory"
+              type="button"
+              onClick={onRewind}
+              className="noir-glass flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:bg-white/[0.08]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>REMBOBINER LA SCÈNE</span>
+            </button>
+          </>
         ) : (
           <>
             <button

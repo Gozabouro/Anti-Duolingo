@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
+import { ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
 import { useState } from 'react'
 import type { SceneConfig } from '../data/scenarios'
 import { audioService } from '../services/audioService'
-import type { PlayMode, StoredScar } from '../types/game'
+import type { PlayMode, SceneId, StoredScar } from '../types/game'
 
 interface PlanqueScreenProps {
   sceneConfig: SceneConfig
@@ -13,7 +13,7 @@ interface PlanqueScreenProps {
   onChangePlayMode: (mode: PlayMode) => void
   onOpenApiModal: () => void
   onEnterArena: () => void
-  onReturnToScene1?: () => void
+  onSelectScene: (sceneId: SceneId) => void
 }
 
 export function PlanqueScreen({
@@ -25,7 +25,7 @@ export function PlanqueScreen({
   onChangePlayMode,
   onOpenApiModal,
   onEnterArena,
-  onReturnToScene1,
+  onSelectScene,
 }: PlanqueScreenProps) {
   const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
   const isVoiceSupported = audioService.isPushToTalkSupported()
@@ -49,47 +49,79 @@ export function PlanqueScreen({
     onEnterArena()
   }
 
+  const handleSceneSwitch = (nextSceneId: SceneId) => {
+    if (nextSceneId === sceneConfig.id) return
+    audioService.stopSpeaking()
+    setSpeakingChunkId(null)
+    onSelectScene(nextSceneId)
+  }
+
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-4 pt-3.5 pb-4">
-      {/* Top Header: Station/Hotel Timestamp + Discreet API Key Trigger */}
-      <header className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {isScene2B && onReturnToScene1 && (
-            <button
-              id="btn-back-scene1"
-              type="button"
-              onClick={onReturnToScene1}
-              aria-label="Retourner à la Scène 1 (Gleis 7)"
-              title="Retour à Gleis 7"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
-            {sceneConfig.timeCode}
-          </span>
-          <span className="text-slate-600">/</span>
-          <span className="truncate font-mono text-[11px] tracking-[0.16em] text-slate-400 uppercase">
-            {sceneConfig.location}
-          </span>
-        </div>
+      {/* Top Header: Discreet Scene Switcher (GLEIS 7 / HÔTEL 2B) + API Key Trigger */}
+      <header className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
+              {sceneConfig.timeCode}
+            </span>
+            <span className="text-slate-600">/</span>
+            <span className="truncate font-mono text-[11px] tracking-[0.16em] text-slate-400 uppercase">
+              {sceneConfig.location}
+            </span>
+          </div>
 
-        <button
-          id="btn-open-api-modal"
-          type="button"
-          onClick={onOpenApiModal}
-          aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
-          title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
-          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
-        >
-          <KeyRound className="h-3.5 w-3.5" />
-          <span
-            className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
-              hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
-            }`}
-          />
-        </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Choisir la scène"
+              className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 font-mono text-[10px]"
+            >
+              <button
+                id="btn-select-scene-1"
+                type="button"
+                onClick={() => handleSceneSwitch('scene_1_gleis_7')}
+                aria-pressed={!isScene2B}
+                className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
+                  !isScene2B
+                    ? 'bg-white/14 font-semibold text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Gleis 7
+              </button>
+              <button
+                id="btn-select-scene-2b"
+                type="button"
+                onClick={() => handleSceneSwitch('scene_2b_hotel')}
+                aria-pressed={isScene2B}
+                className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
+                  isScene2B
+                    ? 'bg-white/14 font-semibold text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Hôtel 2B
+              </button>
+            </div>
+
+            <button
+              id="btn-open-api-modal"
+              type="button"
+              onClick={onOpenApiModal}
+              aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
+              title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
+              className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span
+                className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
+                  hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
       </header>
 
       {/* Scrollable Center: Narrative Brief + Optional Reinjected Scars + 5 Munitions Cards */}

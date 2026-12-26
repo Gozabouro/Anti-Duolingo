@@ -484,9 +484,7 @@ export default function App() {
               setIsApiModalOpen(true)
             }}
             onEnterArena={handleEnterArenaRequest}
-            onReturnToScene1={
-              activeSceneId === 'scene_2b_hotel' ? handleReturnToScene1 : undefined
-            }
+            onSelectScene={openPlanqueForScene}
           />
         )}
 
