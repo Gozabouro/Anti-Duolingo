@@ -1,6 +1,6 @@
-import { ArrowRight, RotateCcw } from 'lucide-react'
+import { ArrowRight, BookOpen, RotateCcw } from 'lucide-react'
 import type { SceneConfig } from '../data/scenarios'
-import type { DefeatReason, LLMTurnResponse, StoredScar } from '../types/game'
+import type { Act1JourneyState, DefeatReason, LLMTurnResponse, StoredScar } from '../types/game'
 
 interface AutopsieScreenProps {
   sceneConfig: SceneConfig
@@ -9,10 +9,14 @@ interface AutopsieScreenProps {
   finalTurn: LLMTurnResponse
   criticalScars: StoredScar[]
   totalStoredScars: number
+  masteredScarsCount: number
+  act1Journey: Act1JourneyState
   onRewind: () => void
   onBranchToScene2A: () => void
   onBranchToScene2B: () => void
-  onReturnToScene1: () => void
+  onBranchToScene3: () => void
+  onRestartAct1: () => void
+  onOpenCicatrices: () => void
 }
 
 export function AutopsieScreen({
@@ -22,13 +26,19 @@ export function AutopsieScreen({
   finalTurn,
   criticalScars,
   totalStoredScars,
+  masteredScarsCount,
+  act1Journey,
   onRewind,
   onBranchToScene2A,
   onBranchToScene2B,
-  onReturnToScene1,
+  onBranchToScene3,
+  onRestartAct1,
+  onOpenCicatrices,
 }: AutopsieScreenProps) {
   const isVictory = outcome === 'victory'
   const isScene1 = sceneConfig.id === 'scene_1_gleis_7'
+  const isScene2 = sceneConfig.id === 'scene_2a_ice' || sceneConfig.id === 'scene_2b_hotel'
+  const isScene3 = sceneConfig.id === 'scene_3_cafe'
 
   const headline = isVictory
     ? sceneConfig.victoryHeadline
@@ -42,6 +52,13 @@ export function AutopsieScreen({
       ? sceneConfig.defeatTimeoutSubheadline
       : sceneConfig.defeatNpcSubheadline
 
+  const middleBranchLabel =
+    act1Journey.branchVisited === 'scene_2a_ice'
+      ? '00:05 ICE 942 (2A)'
+      : act1Journey.branchVisited === 'scene_2b_hotel'
+        ? '00:15 Hôtel (2B)'
+        : 'Nuit berlinoise'
+
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-5 pt-5 pb-5">
       {/* Top Dossier Header — Zero school grade, pure narrative forensic report */}
@@ -52,7 +69,7 @@ export function AutopsieScreen({
               isVictory ? 'text-sky-300' : 'text-amber-400'
             }`}
           >
-            Autopsie du Légiste
+            {isScene3 ? 'Bilan de l’Acte 1' : 'Autopsie du Légiste'}
           </span>
           <span className="font-mono text-[10px] tracking-wider text-slate-500 uppercase">
             {sceneConfig.title} · Fin
@@ -73,11 +90,45 @@ export function AutopsieScreen({
         </div>
       </header>
 
-      {/* Center: 1-2 Critical Linguistic Scars + Native Upgrade Chunks */}
+      {/* Center: Act 1 Finale Summary (Scene 3) + 1-2 Critical Linguistic Scars */}
       <section
         aria-label="Cicatrices linguistiques détectées"
         className="noir-scroll my-3.5 flex-1 space-y-3 overflow-y-auto pr-0.5"
       >
+        {/* Act 1 Finale Journey Recap (shown at the end of Scene 3: Café Mitte) */}
+        {isScene3 && (
+          <article className="noir-glass rounded-xl border border-amber-400/20 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-semibold tracking-[0.16em] text-amber-300 uppercase">
+                Parcours de la nuit · Acte 1
+              </span>
+              <span className="font-mono text-[10px] text-slate-400">23:42 → 07:30</span>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+              <span className="rounded-md bg-white/[0.06] px-2 py-1 text-slate-200">
+                23:42 Gleis 7
+              </span>
+              <span className="text-slate-500">→</span>
+              <span className="rounded-md bg-white/[0.06] px-2 py-1 text-sky-200">
+                {middleBranchLabel}
+              </span>
+              <span className="text-slate-500">→</span>
+              <span className="rounded-md bg-amber-400/15 px-2 py-1 font-semibold text-amber-200">
+                07:30 Café Mitte
+              </span>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-xs">
+              <span className="text-slate-400">Cicatrices accumulées</span>
+              <span className="font-mono text-[11px] font-semibold text-slate-200">
+                {totalStoredScars} {totalStoredScars > 1 ? 'actives' : 'active'} ·{' '}
+                {masteredScarsCount} {masteredScarsCount > 1 ? 'maîtrisées' : 'maîtrisée'}
+              </span>
+            </div>
+          </article>
+        )}
+
         <div className="flex items-center justify-between">
           <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-slate-300 uppercase">
             {criticalScars.length > 0
@@ -168,7 +219,7 @@ export function AutopsieScreen({
 
       {/* Bottom Bifurcator Actions */}
       <footer className="space-y-2.5 pt-1">
-        {!isVictory && isScene1 ? (
+        {isScene1 && !isVictory ? (
           <>
             <button
               id="btn-branch-scene2b"
@@ -190,7 +241,7 @@ export function AutopsieScreen({
               <span>REMBOBINER</span>
             </button>
           </>
-        ) : isScene1 ? (
+        ) : isScene1 && isVictory ? (
           <>
             <button
               id="btn-branch-scene2a"
@@ -212,26 +263,48 @@ export function AutopsieScreen({
               <span>REMBOBINER LA SCÈNE</span>
             </button>
           </>
-        ) : (
+        ) : isScene2 ? (
           <>
+            <button
+              id="btn-branch-scene3"
+              type="button"
+              onClick={onBranchToScene3}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+            >
+              <span>LE LENDEMAIN : 07:30 CAFÉ MITTE (SCÈNE 3)</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+
             <button
               id="btn-rewind-branch"
               type="button"
               onClick={onRewind}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+              className="noir-glass flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:bg-white/[0.08]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>REJOUER {sceneConfig.shortLabel}</span>
             </button>
+          </>
+        ) : (
+          <>
+            <button
+              id="btn-restart-act1"
+              type="button"
+              onClick={onRestartAct1}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>RECOMMENCER L’ACTE 1</span>
+            </button>
 
             <button
-              id="btn-return-scene1"
+              id="btn-open-cicatrices-finale"
               type="button"
-              onClick={onReturnToScene1}
+              onClick={onOpenCicatrices}
               className="noir-glass flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:bg-white/[0.08]"
             >
-              <span>RETOUR AU GLEIS 7 (SCÈNE 1)</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>CARNET DE CICATRICES</span>
             </button>
           </>
         )}

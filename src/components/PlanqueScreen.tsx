@@ -21,6 +21,7 @@ const SCENE_TABS: Array<{ id: SceneId; label: string }> = [
   { id: 'scene_1_gleis_7', label: 'Gleis 7' },
   { id: 'scene_2a_ice', label: 'ICE 2A' },
   { id: 'scene_2b_hotel', label: 'Hôtel 2B' },
+  { id: 'scene_3_cafe', label: 'Café 3' },
 ]
 
 export function PlanqueScreen({
@@ -37,7 +38,7 @@ export function PlanqueScreen({
 }: PlanqueScreenProps) {
   const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
   const isVoiceSupported = audioService.isPushToTalkSupported()
-  const isBranchScene = sceneConfig.id === 'scene_2a_ice' || sceneConfig.id === 'scene_2b_hotel'
+  const isBranchScene = sceneConfig.id !== 'scene_1_gleis_7'
 
   const handlePlayChunk = (chunkId: string, chunkDe: string) => {
     setSpeakingChunkId(chunkId)
@@ -78,13 +79,13 @@ export function PlanqueScreen({
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0F]/85 via-[#0A0A0F]/72 to-[#0A0A0F]/96" />
       </div>
 
-      {/* Top Header: Quick Scene Switcher (GLEIS 7 | ICE 2A | HÔTEL 2B) + API Key Trigger */}
+      {/* Top Header: Quick Scene Switcher (GLEIS 7 | ICE 2A | HÔTEL 2B | CAFÉ 3) + API Key Trigger */}
       <header className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5">
           <div
             role="group"
             aria-label="Choisir la scène"
-            className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5 font-mono text-[10px]"
+            className="flex min-w-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5 font-mono text-[9.5px]"
           >
             {SCENE_TABS.map((tab) => {
               const isActive = sceneConfig.id === tab.id
@@ -95,7 +96,7 @@ export function PlanqueScreen({
                   type="button"
                   onClick={() => handleSceneSwitch(tab.id)}
                   aria-pressed={isActive}
-                  className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
+                  className={`rounded-md px-1.5 py-1 tracking-wide uppercase transition-colors ${
                     isActive
                       ? 'bg-white/15 font-semibold text-slate-100'
                       : 'text-slate-400 hover:text-slate-200'

@@ -1,10 +1,12 @@
-import type { PlayMode, StoredScar } from '../types/game'
+import type { Act1Branch, PlayMode, StoredScar } from '../types/game'
 
 const STORAGE_KEYS = {
   apiKey: 'gleis7_gemini_api_key',
   elevenLabsApiKey: 'elevenlabs_api_key',
   playMode: 'gleis7_play_mode',
   scars: 'gleis7_scars_v1',
+  masteredScarsCount: 'gleis7_mastered_scars_count_v1',
+  lastAct1Branch: 'gleis7_last_act1_branch_v1',
 } as const
 
 export function getStoredApiKey(): string {
@@ -107,13 +109,45 @@ export function saveRunScars(newScars: StoredScar[]): StoredScar[] {
   }
 }
 
+export function getMasteredScarsCount(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.masteredScarsCount)
+    const parsed = raw ? Number.parseInt(raw, 10) : 0
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  } catch {
+    return 0
+  }
+}
+
 export function removeStoredScar(scarId: string): StoredScar[] {
   try {
     const existing = getStoredScars()
     const filtered = existing.filter((scar) => scar.id !== scarId)
     localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(filtered))
+    if (filtered.length < existing.length) {
+      const nextMastered = getMasteredScarsCount() + (existing.length - filtered.length)
+      localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
+    }
     return filtered
   } catch {
     return []
+  }
+}
+
+export function getStoredAct1Branch(): Act1Branch | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.lastAct1Branch)
+    if (raw === 'scene_2a_ice' || raw === 'scene_2b_hotel') return raw
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function setStoredAct1Branch(branch: Act1Branch): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.lastAct1Branch, branch)
+  } catch {
+    // Ignore storage failures
   }
 }

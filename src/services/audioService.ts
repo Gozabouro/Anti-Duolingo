@@ -12,7 +12,7 @@
  *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
  */
 
-export type VoicePersona = 'male' | 'male_conductor' | 'female'
+export type VoicePersona = 'male' | 'male_conductor' | 'male_barista' | 'female'
 
 export interface SpeakOptions {
   lang?: string
@@ -150,11 +150,14 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     if (germanVoices.length === 0) return null
 
-    if (persona === 'male' || persona === 'male_conductor') {
+    if (persona === 'male' || persona === 'male_conductor' || persona === 'male_barista') {
       const maleVoices = germanVoices.filter((v) =>
         MALE_GERMAN_VOICE_PATTERN.test(`${v.name} ${v.voiceURI}`),
       )
       if (maleVoices.length > 0) {
+        if (persona === 'male_barista' && maleVoices.length > 2) {
+          return maleVoices[2] ?? maleVoices[0]
+        }
         return persona === 'male_conductor' && maleVoices.length > 1
           ? maleVoices[1] ?? maleVoices[0]
           : maleVoices[0]
@@ -214,9 +217,16 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const lang = options.lang ?? 'de-DE'
     const rate = options.rate ?? 0.9
-    // Lower pitch (0.80) for Herr Weber, crisp 0.88 for Herr Brandt, natural 1.0 for Frau Vogel
+    // Pitch tuning: 0.80 Weber, 0.88 Brandt, 0.96 Lukas (dynamic barista), 1.0 Vogel
     const pitch =
-      options.pitch ?? (persona === 'male' ? 0.8 : persona === 'male_conductor' ? 0.88 : 1.0)
+      options.pitch ??
+      (persona === 'male'
+        ? 0.8
+        : persona === 'male_conductor'
+          ? 0.88
+          : persona === 'male_barista'
+            ? 0.96
+            : 1.0)
 
     const utterance = new SpeechSynthesisUtterance(cleanText)
     utterance.lang = lang
@@ -277,6 +287,7 @@ const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'
 const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
   male: 'pNInz6obpgDQGcFmaJgB', // Deep masculine voice for Herr Weber
   male_conductor: 'ErXwobaYiN019PkySvjV', // Crisp distinct masculine voice for Herr Brandt
+  male_barista: 'yoZ06aMxZJJ28mfd3POQ', // Young dynamic masculine voice for Lukas (Café Mitte)
   female: 'EXAVITQu4vr4xnSDxMaL', // Strict feminine voice for Frau Vogel
 }
 
@@ -995,7 +1006,14 @@ export const audioService = {
       rate: 0.9,
       voicePersona: persona,
       pitch:
-        options.pitch ?? (persona === 'male' ? 0.8 : persona === 'male_conductor' ? 0.88 : 1.0),
+        options.pitch ??
+        (persona === 'male'
+          ? 0.8
+          : persona === 'male_conductor'
+            ? 0.88
+            : persona === 'male_barista'
+              ? 0.96
+              : 1.0),
       ...options,
     }
 

@@ -9,17 +9,21 @@ import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
 import { audioService, type VoicePersona } from './services/audioService'
 import { GeminiServiceError, generateNpcTurn } from './services/geminiService'
 import {
+  getMasteredScarsCount,
+  getStoredAct1Branch,
   getStoredApiKey,
   getStoredElevenLabsKey,
   getStoredPlayMode,
   getStoredScars,
   removeStoredScar,
   saveRunScars,
+  setStoredAct1Branch,
   setStoredApiKey,
   setStoredElevenLabsKey,
   setStoredPlayMode,
 } from './services/storageService'
 import type {
+  Act1JourneyState,
   DefeatReason,
   DialogueTurnRecord,
   LLMTurnResponse,
@@ -35,8 +39,17 @@ export default function App() {
   const [elevenLabsKey, setElevenLabsKey] = useState<string>(() => getStoredElevenLabsKey())
   const [playMode, setPlayMode] = useState<PlayMode>(() => getStoredPlayMode())
   const [storedScars, setStoredScars] = useState<StoredScar[]>(() => getStoredScars())
+  const [masteredScarsCount, setMasteredScarsCount] = useState<number>(() =>
+    getMasteredScarsCount(),
+  )
+  const [act1Journey, setAct1Journey] = useState<Act1JourneyState>(() => ({
+    branchVisited: getStoredAct1Branch(),
+    scene1Outcome: null,
+    branchOutcome: null,
+    scene3Outcome: null,
+  }))
 
-  // Active scenario (Scene 1: Gleis 7 -> Scene 2B: Hôtel Friedrichstraße)
+  // Active scenario (Scene 1: Gleis 7 -> Scene 2A/2B -> Scene 3: Café Mitte)
   const [activeSceneId, setActiveSceneId] = useState<SceneId>('scene_1_gleis_7')
   const activeScene = useMemo(() => getSceneConfig(activeSceneId), [activeSceneId])
 
@@ -148,9 +161,19 @@ export default function App() {
       setStoredScars(updatedAll)
       setOutcome(finalOutcome)
       setDefeatReason(reason)
+      setAct1Journey((prev) => {
+        if (activeSceneId === 'scene_1_gleis_7') {
+          return { ...prev, scene1Outcome: finalOutcome }
+        }
+        if (activeSceneId === 'scene_2a_ice' || activeSceneId === 'scene_2b_hotel') {
+          setStoredAct1Branch(activeSceneId)
+          return { ...prev, branchVisited: activeSceneId, branchOutcome: finalOutcome }
+        }
+        return { ...prev, scene3Outcome: finalOutcome }
+      })
       setScreen('autopsie')
     },
-    [],
+    [activeSceneId],
   )
 
   const launchSceneRun = useCallback(
@@ -158,6 +181,11 @@ export default function App() {
       if (closingTimeoutRef.current !== null) {
         window.clearTimeout(closingTimeoutRef.current)
         closingTimeoutRef.current = null
+      }
+
+      if (sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel') {
+        setStoredAct1Branch(sceneId)
+        setAct1Journey((prev) => ({ ...prev, branchVisited: sceneId }))
       }
 
       const scene = getSceneConfig(sceneId)
@@ -322,6 +350,7 @@ export default function App() {
         const response = await generateNpcTurn({
           apiKey,
           sceneId: activeSceneId,
+          previousBranch: act1Journey.branchVisited,
           history,
           playerInput: cleanInput,
           currentSuspicion: suspicion,
@@ -406,6 +435,7 @@ export default function App() {
       apiKey,
       activeSceneId,
       activeScene.voicePersona,
+      act1Journey.branchVisited,
       history,
       isClosingBeat,
       isLoading,
@@ -454,16 +484,27 @@ export default function App() {
     openPlanqueForScene('scene_2b_hotel')
   }, [openPlanqueForScene])
 
-  const handleReturnToScene1 = useCallback(() => {
+  const handleBranchToScene3 = useCallback(() => {
+    openPlanqueForScene('scene_3_cafe')
+  }, [openPlanqueForScene])
+
+  const handleRestartAct1 = useCallback(() => {
+    setAct1Journey({
+      branchVisited: null,
+      scene1Outcome: null,
+      branchOutcome: null,
+      scene3Outcome: null,
+    })
     openPlanqueForScene('scene_1_gleis_7')
   }, [openPlanqueForScene])
 
   const handleMarkScarMastered = useCallback((scarId: string) => {
     const updated = removeStoredScar(scarId)
     setStoredScars(updated)
+    setMasteredScarsCount(getMasteredScarsCount())
   }, [])
 
-  // Latest scars from Scene 1 to display when preparing Scene 2A / 2B
+  // Latest scars from Scene 1 to display when preparing Scene 2A / 2B / 3
   const reinjectedScars = useMemo(() => {
     const scene1Scars = storedScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
     return (scene1Scars.length > 0 ? scene1Scars : storedScars).slice(0, 2)
@@ -474,9 +515,11 @@ export default function App() {
     screen === 'planque'
       ? activeSceneId === 'scene_2b_hotel'
         ? 45
-        : activeSceneId === 'scene_2a_ice'
-          ? 32
-          : 25
+        : activeSceneId === 'scene_3_cafe'
+          ? 48
+          : activeSceneId === 'scene_2a_ice'
+            ? 32
+            : 25
       : screen === 'autopsie'
         ? outcome === 'victory'
           ? 18
@@ -548,10 +591,14 @@ export default function App() {
             finalTurn={currentTurn}
             criticalScars={runScars.slice(0, 2)}
             totalStoredScars={storedScars.length}
+            masteredScarsCount={masteredScarsCount}
+            act1Journey={act1Journey}
             onRewind={handleRewindToPlanque}
             onBranchToScene2A={handleBranchToScene2A}
             onBranchToScene2B={handleBranchToScene2B}
-            onReturnToScene1={handleReturnToScene1}
+            onBranchToScene3={handleBranchToScene3}
+            onRestartAct1={handleRestartAct1}
+            onOpenCicatrices={() => setIsCicatricesModalOpen(true)}
           />
         )}
 

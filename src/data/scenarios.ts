@@ -140,6 +140,39 @@ export const SCENE_2B_MUNITIONS: MunitionChunk[] = [
   },
 ]
 
+export const SCENE_3_MUNITIONS: MunitionChunk[] = [
+  {
+    id: 'cafe-coffee',
+    tacticalTagFr: 'Commander',
+    chunkDe: 'Einen Kaffee, bitte.',
+    meaningFr: "Un café, s'il vous plaît.",
+  },
+  {
+    id: 'cafe-price',
+    tacticalTagFr: 'Demander le prix',
+    chunkDe: 'Was kostet das?',
+    meaningFr: 'Combien ça coûte ?',
+  },
+  {
+    id: 'cafe-card',
+    tacticalTagFr: 'Payer par carte',
+    chunkDe: 'Mit Karte, bitte?',
+    meaningFr: "Par carte, s'il vous plaît ?",
+  },
+  {
+    id: 'cafe-cash',
+    tacticalTagFr: 'Expliquer le blocage',
+    chunkDe: 'Ich habe kein Geld.',
+    meaningFr: "Je n'ai pas d'argent.",
+  },
+  {
+    id: 'cafe-wifi',
+    tacticalTagFr: 'Demander le Wi-Fi',
+    chunkDe: 'Gibt es hier WLAN?',
+    meaningFr: 'Y a-t-il du Wi-Fi ici ?',
+  },
+]
+
 export const SCENE_1_CONFIG: SceneConfig = {
   id: 'scene_1_gleis_7',
   shortLabel: 'Gleis 7',
@@ -315,7 +348,67 @@ export const SCENE_2B_CONFIG: SceneConfig = {
   survivalChunkFr: 'Demander poliment une chambre pour la nuit',
 }
 
+export const SCENE_3_CONFIG: SceneConfig = {
+  id: 'scene_3_cafe',
+  shortLabel: 'Café 3',
+  timeCode: '07:30',
+  title: 'CAFÉ MITTE',
+  location: 'TORSTRASSE · MATIN BERLINOIS',
+  npcName: 'Lukas',
+  npcRole: 'Barista pressé',
+  voicePersona: 'male_barista',
+  ctaLabel: 'ENTRER AU CAFÉ MITTE',
+  visuals: {
+    backgroundUrl: '/assets/bg-hotel.jpg',
+    portraits: {
+      calm: '/assets/weber-calm.jpg',
+      suspicious: '/assets/weber-calm.jpg',
+      hostile: '/assets/weber-calm.jpg',
+    },
+    hasDistinctMoodPortraits: false,
+    visualFilterClass: 'sepia-[0.28] hue-rotate-[-12deg] saturate-[1.15] brightness-[1.06]',
+  },
+  durationMs: 90_000,
+  initialSuspicion: 30,
+  initialBulletTimeCharges: 3,
+  bulletTimeSlowFactor: 0.1,
+  briefLines: [
+    '07:30. Épuisé après votre nuit berlinoise, vous entrez au Café Mitte.',
+    'Lukas, barista pressé devant la file, ne prend que du liquide (Nur Barzahlung).',
+    'Commandez, gérez la carte bloquée et obtenez le Wi-Fi avant qu’il perde patience.',
+  ],
+  munitions: SCENE_3_MUNITIONS,
+  openingTurn: {
+    dialogue_de: 'Morgen! Was möchten Sie? Schnell, bitte!',
+    pivot_word: 'möchten',
+    pivot_hint_fr: 'voulez / désirez (poli)',
+    safe_chunk_de: 'Einen Kaffee, bitte.',
+    risky_chunk_de: 'Einen Kaffee und das WLAN, bitte!',
+    risky_chunk_hint_fr: 'Commander un café et demander le Wi-Fi',
+    suspicion_delta: 0,
+    scene_status: 'ongoing',
+    scar_detected: {
+      triggered: false,
+      player_attempt: '',
+      native_upgrade_de: '',
+      context_fr: '',
+    },
+  },
+  victoryHeadline: 'CAFÉ SERVI — ACTE 1 TERMINÉ',
+  victorySubheadline:
+    'Lukas esquisse un sourire, pose votre tasse fumante sur le comptoir et glisse le code Wi-Fi.',
+  defeatTimeoutHeadline: '07:32 — FILE IMPATIENTE',
+  defeatTimeoutSubheadline:
+    'La file derrière vous gronde. Lukas passe au client suivant sans vous servir.',
+  defeatNpcHeadline: 'COMPTOIR BLOQUÉ — NUR BAR',
+  defeatNpcSubheadline:
+    'Lukas lève les yeux au ciel et vous indique la porte. Retour sur le trottoir sans café.',
+  survivalChunkDe: 'Einen Kaffee, bitte. Mit Karte?',
+  survivalChunkFr: 'Commander un café et demander le paiement par carte',
+}
+
 export function getSceneConfig(sceneId: SceneId): SceneConfig {
+  if (sceneId === 'scene_3_cafe') return SCENE_3_CONFIG
   if (sceneId === 'scene_2a_ice') return SCENE_2A_CONFIG
   if (sceneId === 'scene_2b_hotel') return SCENE_2B_CONFIG
   return SCENE_1_CONFIG

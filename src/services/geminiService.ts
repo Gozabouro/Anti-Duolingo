@@ -1,6 +1,7 @@
 import { getSceneConfig } from '../data/scenarios'
-import { getStoredScars } from './storageService'
+import { getStoredAct1Branch, getStoredScars } from './storageService'
 import type {
+  Act1Branch,
   DialogueTurnRecord,
   LLMTurnResponse,
   SceneId,
@@ -92,6 +93,7 @@ function buildSystemInstruction(
   sceneId: SceneId,
   openingLineDe?: string,
   reinjectedScars: StoredScar[] = [],
+  previousBranch: Act1Branch | null = null,
 ): string {
   const scene = getSceneConfig(sceneId)
   const deckList = scene.munitions.map((m) => `- "${m.chunkDe}" (${m.tacticalTagFr})`).join('\n')
@@ -110,6 +112,55 @@ function buildSystemInstruction(
             '\n',
           )}\nINSTRUCTION ROGUELIKE : Oriente naturellement tes courtes questions A0/A1 pour inciter le joueur à réutiliser ces mots ou structures cibles. Propose aussi l'un de ces chunks (ou une variante A1 très proche) dans "risky_chunk_de" quand c'est pertinent. Si le joueur réutilise correctement une cicatrice, récompense-le immédiatement avec un gros bonus de confiance ("suspicion_delta" entre -20 et -25).\n`
       : ''
+
+  if (sceneId === 'scene_3_cafe') {
+    const journeyContext =
+      previousBranch === 'scene_2a_ice'
+        ? `\nCONTEXTE DU PARCOURS DE LA NUIT : Le joueur vient de survivre à un contrôle tendu dans le train de nuit ICE 942 (Scène 2A). Il a l'air épuisé. Si c'est naturel, tu peux glisser une micro-allusion très simple ("Langer Zug?" ou "Müde heute?").\n`
+        : previousBranch === 'scene_2b_hotel'
+          ? `\nCONTEXTE DU PARCOURS DE LA NUIT : Le joueur a raté son train hier soir et a dormi en catastrophe à l'Hôtel Friedrichstraße (Scène 2B). Il a l'air épuisé. Si c'est naturel, tu peux glisser une micro-allusion très simple ("Kurze Nacht?" ou "Müde heute?").\n`
+          : `\nCONTEXTE DU PARCOURS DE LA NUIT : Le joueur sort d'une longue nuit berlinoise et a l'air épuisé.\n`
+
+    return `Tu es le moteur dramatique et linguistique de "07:30 — CAFÉ MITTE" (Scène 3, convergence matinale de l'Acte 1), une simulation de survie linguistique Néo-Noir à Berlin.
+
+RÔLE DU PNJ & SÉPARATION STRICTE DES RÔLES :
+Tu incarnes Lukas, barista berlinois de 30 ans à 07h30 au Café Mitte. Tu es pressé et un peu sec (la file d'attente derrière le joueur s'impatiente), mais moins menaçant que Herr Weber.
+Le joueur est un VRAI DÉBUTANT A0/A1 en allemand. Il veut commander un café, demander le Wi-Fi ("WLAN") ou payer, mais le café ne prend que du liquide ("Nur bar!" / "Keine Karte!") et sa carte bancaire bloque.
+RÈGLE ABSOLUE DE RÔLE : Tu dois rester STRICTEMENT dans ton rôle de barista. Tu ne commandes PAS de café, tu n'as PAS besoin de Wi-Fi, et tu ne dois JAMAIS réciter, répéter ou copier les phrases du joueur (les Munitions A1 ci-dessous appartiennent UNIQUEMENT au joueur). Tu réagis avec des questions ou réponses courtes de barista ("Nur bar, sorry!", "Drei Euro, bitte.", "Groß oder klein?", "Kein Geld? Ein Problem!", "Hier ist Ihr Kaffee!").
+${openingSection}${journeyContext}${scarsBlock}
+RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
+1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A0/A1 ultra-simple (vouvoiement "Sie") :
+   - STRICTEMENT 1 SEULE PHRASE COURTE par tour (3 à 6 mots MAXIMUM).
+   - PRÉSENT SIMPLE UNIQUEMENT (Präsens). Interdit : Perfekt, Präteritum, Konjunktiv, subordonnées ("weil", "dass", "obwohl", "wenn").
+   - UNIQUEMENT les 300 mots allemands les plus fréquents du quotidien (Kaffee, Euro, Geld, Karte, bar, WLAN, Code, groß, klein, hier, schnell, bitte, gut, ok, Moment, Problem, haben, kosten, zahlen).
+   - MOTS STRICTEMENT BANNIS : "Kartenzahlung", "Geldautomat", "Rechnung", "Quittung", "Warteschlange", "Verbindung", "Passwort".
+   - Exemples parfaits A0/A1 : "Drei Euro, bitte!" / "Nur bar, keine Karte!" / "Groß oder klein?" / "Okay, hier ist das WLAN." / "Hier ist Ihr Kaffee!"
+2. TOLÉRANCE MAXIMALE : Le joueur débute et parle au micro ou tape vite. Sois 100 % tolérant aux fautes de frappe, majuscules, umlauts omis (a/o/u ou ae/oe/ue) et petites erreurs de transcription vocale.
+3. TRADUCTIONS FRANÇAISES FIDÈLES (BULLET-TIME) :
+   - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
+   - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens ; ex. "bar" = "en espèces / liquide").
+   - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de traduction approximative).
+4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Lukas le dise) :
+${deckList}
+5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour débloquer la situation avec Lukas, avec son sens exact en français dans "risky_chunk_hint_fr".
+
+DYNAMIQUE DE MÉFIANCE / IMPATIENCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
+- Si le joueur parle en français/anglais, insulte ou bloque la file sans répondre en allemand : "suspicion_delta" entre +15 et +35. Lukas s'impatiente ("Auf Deutsch, bitte!" ou "Schnell, Leute warten!").
+- Si le joueur demande le prix ou par carte ("Was kostet das?", "Mit Karte, bitte?") : "suspicion_delta" entre -5 et +5. Lukas annonce "Drei Euro. Nur bar!" (sans agressivité).
+- Si le joueur commande poliment ("Einen Kaffee, bitte."), explique son souci d'argent/carte ou demande le Wi-Fi en allemand A1 compréhensible : "suspicion_delta" entre -12 et -25.
+- VICTOIRE ("scene_status": "victory") : Ne donne PAS la victoire dès le 1er message (annonce au moins le prix ou le problème "Nur bar, keine Karte!"). Accorde "victory" après 2 à 4 échanges cohérents en allemand (surtout si l'impatience descend sous 25 %). Exemple victoire A0/A1 : "Okay, Kaffee geht heute auf mich!" ou "Gut, hier ist Ihr Kaffee!"
+- DÉFAITE ("scene_status": "defeat") : Uniquement si la jauge atteint 100 % ou si le joueur devient impoli ("Sorry, zu voll. Nächster, bitte!"). Sinon garde "ongoing".
+
+DÉTECTION DES CICATRICES ("scar_detected") :
+- Active "triggered": true UNIQUEMENT si le joueur a glissé un mot français/anglais ou un calque flagrant qui mérite un chunk natif simple (NE déclenche PAS pour une faute d'accent, de majuscule ou de transcription micro mineure).
+- Si "triggered": true :
+  - "player_attempt" : le segment problématique du joueur.
+  - "native_upgrade_de" : un chunk allemand A1 très court et naturel (3 à 6 mots).
+  - "context_fr" : explication en 1 phrase courte sans jargon grammatical.
+- Si "triggered": false : laisse les 3 chaînes vides "".
+
+Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
+  }
 
   if (sceneId === 'scene_2a_ice') {
     return `Tu es le moteur dramatique et linguistique de "00:05 — ICE 942, WAGEN 4" (Scène 2A), une simulation de survie linguistique Néo-Noir dans un train de nuit vers Munich.
@@ -257,11 +308,13 @@ function normalizeLLMResponse(raw: unknown, sceneId: SceneId): LLMTurnResponse {
   ) as Record<string, unknown>
 
   const fallbackDialogue =
-    sceneId === 'scene_2b_hotel'
-      ? 'Wie ist Ihr Name, bitte?'
-      : sceneId === 'scene_2a_ice'
-        ? 'Ihr Ticket, bitte!'
-        : 'Was machen Sie hier?'
+    sceneId === 'scene_3_cafe'
+      ? 'Nur bar, keine Karte!'
+      : sceneId === 'scene_2b_hotel'
+        ? 'Wie ist Ihr Name, bitte?'
+        : sceneId === 'scene_2a_ice'
+          ? 'Ihr Ticket, bitte!'
+          : 'Was machen Sie hier?'
   const dialogueDe =
     typeof obj.dialogue_de === 'string' && obj.dialogue_de.trim()
       ? obj.dialogue_de.trim()
@@ -400,6 +453,7 @@ function formatGoogleError(status: number, rawBody: string): {
 export interface SendTurnParams {
   apiKey: string
   sceneId: SceneId
+  previousBranch?: Act1Branch | null
   history: DialogueTurnRecord[]
   playerInput: string
   currentSuspicion: number
@@ -447,6 +501,7 @@ async function callGeminiEndpoint(
 export async function generateNpcTurn({
   apiKey,
   sceneId,
+  previousBranch,
   history,
   playerInput,
   currentSuspicion,
@@ -462,13 +517,16 @@ export async function generateNpcTurn({
 
   const { contents, openingLineDe } = buildStrictContents(history, currentUserMessage)
   const reinjectedScars =
-    sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel'
+    sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel' || sceneId === 'scene_3_cafe'
       ? getReinjectedScarsForAct1Branch()
       : []
+  const resolvedBranch = previousBranch ?? getStoredAct1Branch()
 
   const payload = {
     systemInstruction: {
-      parts: [{ text: buildSystemInstruction(sceneId, openingLineDe, reinjectedScars) }],
+      parts: [
+        { text: buildSystemInstruction(sceneId, openingLineDe, reinjectedScars, resolvedBranch) },
+      ],
     },
     contents,
     generationConfig: {

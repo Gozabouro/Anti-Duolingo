@@ -2,7 +2,16 @@ export type ScreenId = 'planque' | 'arene' | 'autopsie'
 
 export type PlayMode = 'stealth' | 'vocal'
 
-export type SceneId = 'scene_1_gleis_7' | 'scene_2a_ice' | 'scene_2b_hotel'
+export type SceneId = 'scene_1_gleis_7' | 'scene_2a_ice' | 'scene_2b_hotel' | 'scene_3_cafe'
+
+export type Act1Branch = 'scene_2a_ice' | 'scene_2b_hotel'
+
+export interface Act1JourneyState {
+  branchVisited: Act1Branch | null
+  scene1Outcome: 'victory' | 'defeat' | null
+  branchOutcome: 'victory' | 'defeat' | null
+  scene3Outcome: 'victory' | 'defeat' | null
+}
 
 export type SceneStatus = 'ongoing' | 'victory' | 'defeat'
 
