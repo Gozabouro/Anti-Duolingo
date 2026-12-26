@@ -84,3 +84,67 @@
   animation-delay: var(--wave-delay, 0s);
   transform-origin: center;
 }
+
+/* Subtle Ken Burns breathing zoom on NPC portrait */
+@keyframes portraitKenBurns {
+  0%,
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.065) translate3d(0, -1.5%, 0);
+  }
+}
+
+.animate-portrait-breathe {
+  animation: portraitKenBurns 13s ease-in-out infinite;
+  will-change: transform;
+}
+
+.portrait-frozen {
+  animation-play-state: paused !important;
+}
+
+/* Short horizontal jolt when player raises suspicion (suspicion_delta > 0) */
+@keyframes portraitShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  36% {
+    transform: translate3d(5px, 0, 0);
+  }
+  54% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  72% {
+    transform: translate3d(3px, 0, 0);
+  }
+  88% {
+    transform: translate3d(-1px, 0, 0);
+  }
+}
+
+.animate-portrait-shake {
+  animation: portraitShake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Luminous halo pulse around NPC portrait while voice is speaking */
+@keyframes speakingHaloPulse {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.04);
+  }
+}
+
+.animate-speaking-halo {
+  animation: speakingHaloPulse 1.35s ease-in-out infinite;
+}

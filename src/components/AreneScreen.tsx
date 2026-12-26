@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import type { SceneVisuals } from '../data/scenarios'
 import { audioService } from '../services/audioService'
 import type { LLMTurnResponse, PlayMode } from '../types/game'
 import { getSuspicionTier } from './AmbientHalo'
@@ -15,8 +16,10 @@ import { BulletTimeOverlay } from './BulletTimeOverlay'
 
 interface AreneScreenProps {
   npcName: string
+  sceneVisuals: SceneVisuals
   remainingMs: number
   suspicion: number
+  suspicionSpikeKey: number
   playMode: PlayMode
   currentTurn: LLMTurnResponse
   dialogueAgeMs: number
@@ -61,10 +64,18 @@ function computeEphemeralOpacity(
   return 1 - (ageMs - fullVisibilityMs) / fadeDurationMs
 }
 
+function getPortraitMood(suspicion: number): 'calm' | 'suspicious' | 'hostile' {
+  if (suspicion < 40) return 'calm'
+  if (suspicion < 75) return 'suspicious'
+  return 'hostile'
+}
+
 export function AreneScreen({
   npcName,
+  sceneVisuals,
   remainingMs,
   suspicion,
+  suspicionSpikeKey,
   playMode,
   currentTurn,
   dialogueAgeMs,
@@ -83,6 +94,7 @@ export function AreneScreen({
   onRetryLastMessage,
 }: AreneScreenProps) {
   const [inputText, setInputText] = useState('')
+  const [isSpikeFlashing, setIsSpikeFlashing] = useState(false)
 
   // Tap-to-Talk state (Mode Vocal, Android-hardened)
   const [isPlayerSpeaking, setIsPlayerSpeaking] = useState(false)
@@ -94,10 +106,23 @@ export function AreneScreen({
   const vocalTimerRef = useRef<number | null>(null)
 
   const tier = getSuspicionTier(suspicion)
+  const portraitMood = getPortraitMood(suspicion)
   const isChronoPaused = isLoading || apiError !== null
   const isBulletTimeLocked = bulletTimeCharges <= 0 && !isBulletTimeActive
   const isBulletTimeDisabled = isBulletTimeLocked || isChronoPaused || isClosingBeat
   const isUrgentChrono = remainingMs <= 15_000 && !isChronoPaused
+
+  // Trigger short horizontal shake + red flash whenever player raises suspicion (suspicion_delta > 0)
+  useEffect(() => {
+    if (suspicionSpikeKey <= 0) return
+    setIsSpikeFlashing(true)
+    const timerId = window.setTimeout(() => {
+      setIsSpikeFlashing(false)
+    }, 450)
+    return () => {
+      window.clearTimeout(timerId)
+    }
+  }, [suspicionSpikeKey])
 
   const showTransientVocalFeedback = useCallback((message: string) => {
     setVocalFeedback(message)
@@ -240,12 +265,47 @@ export function AreneScreen({
           ? 'bg-amber-300/90'
           : 'bg-red-400/95'
 
+  const portraitBorderClass = isBulletTimeActive
+    ? 'border-cyan-300/65 shadow-[0_0_24px_rgba(34,211,238,0.28)]'
+    : isSpikeFlashing
+      ? 'border-red-500 shadow-[0_0_28px_rgba(239,68,68,0.55)]'
+      : portraitMood === 'calm'
+        ? 'border-sky-400/50 shadow-[0_14px_34px_rgba(0,0,0,0.75)]'
+        : portraitMood === 'suspicious'
+          ? 'border-amber-400/65 shadow-[0_14px_34px_rgba(217,119,6,0.22)]'
+          : 'border-red-500/80 shadow-[0_14px_36px_rgba(220,38,38,0.32)]'
+
+  const speakingHaloColorClass =
+    portraitMood === 'calm'
+      ? 'ring-sky-400/65 bg-sky-400/20'
+      : portraitMood === 'suspicious'
+        ? 'ring-amber-400/70 bg-amber-400/20'
+        : 'ring-red-500/75 bg-red-500/25'
+
   return (
-    <main className="relative z-10 flex h-full flex-col justify-between px-5 pt-5 pb-5">
+    <main className="relative z-10 flex h-full flex-col justify-between overflow-hidden px-5 pt-4 pb-5">
       <h1 className="sr-only">Gleis 7 — L’Arène</h1>
 
+      {/* Full-screen Neo-Noir Scene Backdrop + Dark Readability Gradient */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <img
+          src={sceneVisuals.backgroundUrl}
+          alt=""
+          className={`h-full w-full object-cover object-center transition-all duration-500 ${
+            isBulletTimeActive ? 'scale-[1.02] opacity-35 grayscale' : 'opacity-45'
+          }`}
+        />
+        <div
+          className={`absolute inset-0 transition-colors duration-300 ${
+            isBulletTimeActive
+              ? 'bg-gradient-to-b from-[#040B14]/85 via-[#061826]/72 to-[#040A12]/96'
+              : 'bg-gradient-to-b from-[#0A0A0F]/82 via-[#0A0A0F]/62 to-[#0A0A0F]/95'
+          }`}
+        />
+      </div>
+
       {/* TOP: Chrono (01:30) + Suspicion Bar (Zero numeric score, Zero menu) */}
-      <header className="space-y-3">
+      <header className="space-y-2.5">
         <div className="flex items-center justify-center">
           <time
             id="arena-chrono"
@@ -253,7 +313,7 @@ export function AreneScreen({
               isChronoPaused
                 ? 'text-slate-400 opacity-60'
                 : isBulletTimeActive
-                  ? 'text-sky-300'
+                  ? 'text-cyan-300'
                   : isUrgentChrono
                     ? 'animate-pulse text-red-400'
                     : 'text-slate-100'
@@ -271,7 +331,7 @@ export function AreneScreen({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(suspicion)}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
+          className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]"
         >
           <div
             className={`h-full rounded-full transition-all duration-500 ease-out ${suspicionBarColor}`}
@@ -280,25 +340,121 @@ export function AreneScreen({
         </div>
       </header>
 
-      {/* CENTER: Synchronized Soundwave + NPC Dialogue (both modes) + Discreet Replay */}
+      {/* CENTER: Dynamic NPC Portrait + Synchronized Soundwave + NPC Dialogue */}
       <section
         aria-live="polite"
         className="relative my-auto flex flex-col items-center justify-center px-2 text-center"
       >
+        {/* Dynamic Neo-Noir NPC Portrait with Micro-Animations */}
+        <div
+          key={isSpikeFlashing ? `spike-${suspicionSpikeKey}` : 'steady'}
+          className={`relative mb-4 ${isSpikeFlashing ? 'animate-portrait-shake' : ''}`}
+        >
+          {/* Luminous Pulsing Halo when NPC Voice is Speaking */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute -inset-2 rounded-[22px] blur-md ring-2 transition-opacity duration-300 ${speakingHaloColorClass} ${
+              isNpcSpeaking && !isBulletTimeActive
+                ? 'animate-speaking-halo opacity-100'
+                : 'opacity-0'
+            }`}
+          />
+
+          {/* Rounded-Square Neo-Noir Portrait Frame */}
+          <div
+            id="arena-npc-portrait"
+            className={`relative h-32 w-32 overflow-hidden rounded-2xl border-2 bg-[#0A0A0F] transition-all duration-500 sm:h-36 sm:w-36 ${portraitBorderClass}`}
+          >
+            {/* Cross-fading portrait layers (preloaded for 0ms flicker-free mood transitions) */}
+            <div
+              className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
+                isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
+              }`}
+            >
+              {sceneVisuals.hasDistinctMoodPortraits ? (
+                <>
+                  <img
+                    src={sceneVisuals.portraits.calm}
+                    alt={`${npcName} calme`}
+                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                      portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                  <img
+                    src={sceneVisuals.portraits.suspicious}
+                    alt={`${npcName} méfiant`}
+                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                      portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                  <img
+                    src={sceneVisuals.portraits.hostile}
+                    alt={`${npcName} hostile`}
+                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                      portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                </>
+              ) : (
+                <>
+                  <img
+                    src={sceneVisuals.portraits.calm}
+                    alt={npcName}
+                    className="absolute inset-0 h-full w-full object-cover object-top"
+                  />
+                  {/* Progressive amber -> crimson tension wash for single-portrait NPC (Frau Vogel) */}
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 transition-colors duration-700 ${
+                      portraitMood === 'calm'
+                        ? 'bg-transparent'
+                        : portraitMood === 'suspicious'
+                          ? 'bg-amber-500/20 mix-blend-color'
+                          : 'bg-red-600/30 mix-blend-color'
+                    }`}
+                  />
+                </>
+              )}
+            </div>
+
+            {/* Subtle bottom vignette inside portrait frame */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
+            />
+
+            {/* Bullet-Time Cold Cyan Overlay */}
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 bg-cyan-400/20 transition-opacity duration-200 ${
+                isBulletTimeActive ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+
+            {/* Suspicion Spike Red Flash Overlay */}
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 bg-red-500/35 transition-opacity duration-200 ${
+                isSpikeFlashing ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </div>
+        </div>
+
         {/* Animated Soundwave synchronized with NPC TTS & Player Mic */}
-        <div aria-hidden="true" className="flex h-16 items-center justify-center gap-1.5">
+        <div aria-hidden="true" className="flex h-10 items-center justify-center gap-1.5">
           {WAVE_BARS.map((weight, index) => {
             const amplitudeScale = isBulletTimeActive
-              ? 0.38
+              ? 0.35
               : isPlayerSpeaking
-                ? 1.05
+                ? 1.0
                 : isNpcSpeaking
-                  ? 0.96
+                  ? 0.92
                   : isLoading
-                    ? 0.65
-                    : 0.34
+                    ? 0.6
+                    : 0.32
 
-            const barHeight = Math.round(10 + weight * 46 * amplitudeScale)
+            const barHeight = Math.round(8 + weight * 30 * amplitudeScale)
             const speedSeconds = isBulletTimeActive
               ? 4.0
               : isPlayerSpeaking
@@ -328,7 +484,7 @@ export function AreneScreen({
         </div>
 
         {/* NPC Written Line (shown in BOTH Stealth & Vocal modes as browser-TTS safety net) */}
-        <div className="mt-6 flex min-h-[96px] max-w-[340px] flex-col items-center">
+        <div className="mt-4 flex min-h-[88px] max-w-[340px] flex-col items-center">
           {isLoading ? (
             <p className="font-mono text-xs tracking-wider text-slate-400">...</p>
           ) : (

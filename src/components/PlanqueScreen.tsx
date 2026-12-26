@@ -57,7 +57,17 @@ export function PlanqueScreen({
   }
 
   return (
-    <main className="relative z-10 flex h-full flex-col justify-between px-4 pt-3.5 pb-4">
+    <main className="relative z-10 flex h-full flex-col justify-between overflow-hidden px-4 pt-3.5 pb-4">
+      {/* Full-screen Neo-Noir Scene Backdrop + Dark Readability Gradient */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+        <img
+          src={sceneConfig.visuals.backgroundUrl}
+          alt=""
+          className="h-full w-full object-cover object-center opacity-45"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0F]/85 via-[#0A0A0F]/72 to-[#0A0A0F]/96" />
+      </div>
+
       {/* Top Header: Discreet Scene Switcher (GLEIS 7 / HÔTEL 2B) + API Key Trigger */}
       <header className="space-y-2">
         <div className="flex items-center justify-between gap-2">

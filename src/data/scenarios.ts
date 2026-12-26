@@ -1,6 +1,16 @@
 import type { VoicePersona } from '../services/audioService'
 import type { LLMTurnResponse, MunitionChunk, SceneId } from '../types/game'
 
+export interface SceneVisuals {
+  backgroundUrl: string
+  portraits: {
+    calm: string
+    suspicious: string
+    hostile: string
+  }
+  hasDistinctMoodPortraits: boolean
+}
+
 export interface SceneConfig {
   id: SceneId
   timeCode: string
@@ -10,6 +20,7 @@ export interface SceneConfig {
   npcRole: string
   voicePersona: VoicePersona
   ctaLabel: string
+  visuals: SceneVisuals
   durationMs: number
   initialSuspicion: number
   initialBulletTimeCharges: number
@@ -102,6 +113,15 @@ export const SCENE_1_CONFIG: SceneConfig = {
   npcRole: 'DB Sicherheit',
   voicePersona: 'male',
   ctaLabel: 'ENTRER SUR LE QUAI',
+  visuals: {
+    backgroundUrl: '/assets/bg-gleis7.jpg',
+    portraits: {
+      calm: '/assets/weber-calm.jpg',
+      suspicious: '/assets/weber-suspicious.jpg',
+      hostile: '/assets/weber-hostile.jpg',
+    },
+    hasDistinctMoodPortraits: true,
+  },
   durationMs: 90_000,
   initialSuspicion: 35,
   initialBulletTimeCharges: 3,
@@ -150,6 +170,15 @@ export const SCENE_2B_CONFIG: SceneConfig = {
   npcRole: 'Réception de nuit',
   voicePersona: 'female',
   ctaLabel: 'ENTRER À LA RÉCEPTION',
+  visuals: {
+    backgroundUrl: '/assets/bg-hotel.jpg',
+    portraits: {
+      calm: '/assets/vogel-calm.jpg',
+      suspicious: '/assets/vogel-calm.jpg',
+      hostile: '/assets/vogel-calm.jpg',
+    },
+    hasDistinctMoodPortraits: false,
+  },
   durationMs: 90_000,
   initialSuspicion: 40,
   initialBulletTimeCharges: 3,

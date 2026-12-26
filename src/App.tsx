@@ -52,6 +52,7 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenId>('planque')
   const [remainingMs, setRemainingMs] = useState<number>(activeScene.durationMs)
   const [suspicion, setSuspicion] = useState<number>(activeScene.initialSuspicion)
+  const [suspicionSpikeKey, setSuspicionSpikeKey] = useState<number>(0)
   const [bulletTimeCharges, setBulletTimeCharges] = useState<number>(
     activeScene.initialBulletTimeCharges,
   )
@@ -167,6 +168,7 @@ export default function App() {
       setActiveSceneId(sceneId)
       setRemainingMs(scene.durationMs)
       setSuspicion(scene.initialSuspicion)
+      setSuspicionSpikeKey(0)
       setBulletTimeCharges(scene.initialBulletTimeCharges)
       setBulletTimeUsedThisTurn(false)
       setIsBulletTimeActive(false)
@@ -356,6 +358,9 @@ export default function App() {
         }
 
         const nextSuspicion = Math.max(0, Math.min(100, suspicion + response.suspicion_delta))
+        if (response.suspicion_delta > 0) {
+          setSuspicionSpikeKey((prev) => prev + 1)
+        }
 
         // Speak NPC's new line automatically in de-DE with scene persona
         speakNpcLine(response.dialogue_de, activeScene.voicePersona, false)
@@ -491,8 +496,10 @@ export default function App() {
         {screen === 'arene' && (
           <AreneScreen
             npcName={activeScene.npcName}
+            sceneVisuals={activeScene.visuals}
             remainingMs={remainingMs}
             suspicion={suspicion}
+            suspicionSpikeKey={suspicionSpikeKey}
             playMode={playMode}
             currentTurn={currentTurn}
             dialogueAgeMs={dialogueAgeMs}
