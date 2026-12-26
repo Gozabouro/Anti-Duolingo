@@ -72,9 +72,7 @@ export function PlanqueScreen({
         <img
           src={sceneConfig.visuals.backgroundUrl}
           alt=""
-          className={`h-full w-full object-cover object-center opacity-45 ${
-            sceneConfig.visuals.visualFilterClass ?? ''
-          }`}
+          className="h-full w-full object-cover object-center opacity-45"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0F]/85 via-[#0A0A0F]/72 to-[#0A0A0F]/96" />
       </div>

@@ -292,9 +292,7 @@ export function AreneScreen({
           src={sceneVisuals.backgroundUrl}
           alt=""
           className={`h-full w-full object-cover object-center transition-all duration-500 ${
-            isBulletTimeActive
-              ? 'scale-[1.02] opacity-35 grayscale'
-              : `opacity-45 ${sceneVisuals.visualFilterClass ?? ''}`
+            isBulletTimeActive ? 'scale-[1.02] opacity-35 grayscale' : 'opacity-45'
           }`}
         />
         <div
@@ -402,9 +400,7 @@ export function AreneScreen({
                   <img
                     src={sceneVisuals.portraits.calm}
                     alt={npcName}
-                    className={`absolute inset-0 h-full w-full object-cover object-top ${
-                      sceneVisuals.visualFilterClass ?? ''
-                    }`}
+                    className="absolute inset-0 h-full w-full object-cover object-top"
                   />
                   {/* Progressive amber -> crimson tension wash for single-portrait NPC (Frau Vogel) */}
                   <div

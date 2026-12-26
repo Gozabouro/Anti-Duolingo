@@ -9,8 +9,6 @@ export interface SceneVisuals {
     hostile: string
   }
   hasDistinctMoodPortraits: boolean
-  /** Optional subtle visual tint/filter for placeholder assets (e.g. ICE 942 before art pack). */
-  visualFilterClass?: string
 }
 
 export interface SceneConfig {
@@ -242,14 +240,13 @@ export const SCENE_2A_CONFIG: SceneConfig = {
   voicePersona: 'male_conductor',
   ctaLabel: 'ENTRER DANS LE WAGON 4',
   visuals: {
-    backgroundUrl: '/assets/bg-gleis7.jpg',
+    backgroundUrl: '/assets/bg-ice.jpg',
     portraits: {
-      calm: '/assets/weber-calm.jpg',
-      suspicious: '/assets/weber-calm.jpg',
-      hostile: '/assets/weber-calm.jpg',
+      calm: '/assets/brandt-calm.jpg',
+      suspicious: '/assets/brandt-calm.jpg',
+      hostile: '/assets/brandt-calm.jpg',
     },
     hasDistinctMoodPortraits: false,
-    visualFilterClass: 'hue-rotate-[18deg] saturate-[0.82] contrast-[1.08]',
   },
   durationMs: 90_000,
   initialSuspicion: 35,
@@ -304,10 +301,10 @@ export const SCENE_2B_CONFIG: SceneConfig = {
     backgroundUrl: '/assets/bg-hotel.jpg',
     portraits: {
       calm: '/assets/vogel-calm.jpg',
-      suspicious: '/assets/vogel-calm.jpg',
-      hostile: '/assets/vogel-calm.jpg',
+      suspicious: '/assets/vogel-suspicious.jpg',
+      hostile: '/assets/vogel-hostile.jpg',
     },
-    hasDistinctMoodPortraits: false,
+    hasDistinctMoodPortraits: true,
   },
   durationMs: 90_000,
   initialSuspicion: 40,
@@ -359,14 +356,13 @@ export const SCENE_3_CONFIG: SceneConfig = {
   voicePersona: 'male_barista',
   ctaLabel: 'ENTRER AU CAFÉ MITTE',
   visuals: {
-    backgroundUrl: '/assets/bg-hotel.jpg',
+    backgroundUrl: '/assets/bg-cafe.jpg',
     portraits: {
-      calm: '/assets/weber-calm.jpg',
-      suspicious: '/assets/weber-calm.jpg',
-      hostile: '/assets/weber-calm.jpg',
+      calm: '/assets/lukas-calm.jpg',
+      suspicious: '/assets/lukas-calm.jpg',
+      hostile: '/assets/lukas-calm.jpg',
     },
     hasDistinctMoodPortraits: false,
-    visualFilterClass: 'sepia-[0.28] hue-rotate-[-12deg] saturate-[1.15] brightness-[1.06]',
   },
   durationMs: 90_000,
   initialSuspicion: 30,
