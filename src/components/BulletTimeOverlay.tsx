@@ -46,19 +46,19 @@ export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverl
       id="overlay-bullet-time"
       role="region"
       aria-label="Bullet-Time Sang-froid actif"
-      className="pointer-events-none absolute inset-x-4 top-[78px] bottom-[136px] z-30 flex flex-col justify-center"
+      className="pointer-events-none absolute inset-0 z-50 flex flex-col justify-center bg-zinc-950/95 px-4 pt-16 pb-[88px] backdrop-blur-xl"
     >
-      <div className="noir-glass-heavy flex max-h-full flex-col justify-between gap-3.5 overflow-hidden rounded-2xl p-4">
+      <div className="flex max-h-full flex-col justify-between gap-3.5 overflow-hidden rounded-2xl border border-cyan-400/25 bg-zinc-950/95 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)]">
         {/* Status Bar: Time Dilation 10% */}
-        <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
-          <span className="font-mono text-[10.5px] font-semibold tracking-[0.2em] text-sky-300 uppercase">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
+          <span className="font-mono text-[10.5px] font-semibold tracking-[0.2em] text-cyan-300 uppercase">
             Sang-Froid · Chrono 10 %
           </span>
           <span className="font-mono text-[10px] text-slate-400">Relâcher pour reprendre</span>
         </div>
 
         {/* 1. Last NPC Sentence + Highlighted Pivot Word + Short French Nuance */}
-        <div className="space-y-2 rounded-xl bg-white/[0.03] p-3.5">
+        <div className="space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.04] p-3.5">
           <span className="font-mono text-[10px] tracking-wider text-slate-400 uppercase">
             {npcName}
           </span>
@@ -81,28 +81,28 @@ export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverl
 
         {/* 2. Safe A1 Option & 3. Risky i+1 Option */}
         <div className="space-y-2.5">
-          <div className="rounded-xl border border-white/[0.07] bg-black/35 px-3.5 py-2.5">
+          <div className="rounded-xl border border-white/[0.08] bg-zinc-900/90 px-3.5 py-2.5">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold tracking-wider text-sky-300/90 uppercase">
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
                 Option Sûre · A1
               </span>
             </div>
-            <p className="mt-1 text-[14px] font-semibold text-slate-100">
+            <p className="mt-1 text-[15px] font-semibold text-slate-50">
               {turnData.safe_chunk_de}
             </p>
           </div>
 
-          <div className="rounded-xl border border-white/[0.07] bg-black/35 px-3.5 py-2.5">
+          <div className="rounded-xl border border-white/[0.08] bg-zinc-900/90 px-3.5 py-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-semibold tracking-wider text-amber-300/90 uppercase">
-                Option Risquée · i+1
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                Option Risquée · A1+
               </span>
             </div>
-            <p className="mt-1 text-[14px] font-semibold text-slate-100">
+            <p className="mt-1 text-[15px] font-semibold text-slate-50">
               {turnData.risky_chunk_de}
             </p>
             {turnData.risky_chunk_hint_fr && (
-              <p className="mt-0.5 text-[11.5px] text-slate-400">
+              <p className="mt-0.5 text-[11.5px] text-slate-300">
                 {turnData.risky_chunk_hint_fr}
               </p>
             )}

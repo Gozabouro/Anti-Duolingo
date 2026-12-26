@@ -746,6 +746,26 @@ class TapToTalkEngine {
     }
   }
 
+  private sessionId = 0
+
+  private abortExistingRecognition(): void {
+    this.clearStopSafetyTimer()
+    if (this.recognition) {
+      const old = this.recognition
+      this.recognition = null
+      // Detach handlers BEFORE aborting so stale Android events never mutate the next session
+      old.onstart = null
+      old.onresult = null
+      old.onerror = null
+      old.onend = null
+      try {
+        old.abort()
+      } catch {
+        // Ignore abort errors on already-stopped instances
+      }
+    }
+  }
+
   isSupported(): boolean {
     return this.getConstructor() !== null
   }
@@ -765,7 +785,10 @@ class TapToTalkEngine {
       return false
     }
 
-    this.cancel()
+    // Always hard-abort any previous SpeechRecognition instance before instantiating a brand-new one
+    this.abortExistingRecognition()
+    this.isListening = false
+    const currentSessionId = ++this.sessionId
 
     this.callbacks = callbacks
     this.latestTranscript = ''
@@ -779,13 +802,13 @@ class TapToTalkEngine {
     recognition.maxAlternatives = 1
 
     recognition.onstart = () => {
-      if (this.recognition !== recognition) return
+      if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
       this.isListening = true
       this.callbacks.onListeningChange?.(true)
     }
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
-      if (this.recognition !== recognition) return
+      if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
 
       let finalChunk = ''
       let interimChunk = ''
@@ -814,7 +837,7 @@ class TapToTalkEngine {
     }
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-      if (this.recognition !== recognition) return
+      if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
 
       this.lastMicStoppedAt = Date.now()
       this.isListening = false
@@ -845,7 +868,7 @@ class TapToTalkEngine {
     }
 
     recognition.onend = () => {
-      if (this.recognition !== recognition) return
+      if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
       this.finalizeSession(true)
     }
 
@@ -857,7 +880,7 @@ class TapToTalkEngine {
       this.callbacks.onListeningChange?.(true)
       return true
     } catch {
-      this.recognition = null
+      this.abortExistingRecognition()
       this.isListening = false
       this.shouldEmitResult = false
       this.callbacks.onListeningChange?.(false)
@@ -880,6 +903,7 @@ class TapToTalkEngine {
 
     this.clearStopSafetyTimer()
     const currentRecognition = this.recognition
+    const currentSessionId = this.sessionId
 
     try {
       currentRecognition.stop()
@@ -889,32 +913,19 @@ class TapToTalkEngine {
     }
 
     this.stopSafetyTimerId = window.setTimeout(() => {
-      if (this.recognition !== currentRecognition) return
-      try {
-        currentRecognition.abort()
-      } catch {
-        // Ignore abort errors
-      }
+      if (this.sessionId !== currentSessionId || this.recognition !== currentRecognition) return
+      this.abortExistingRecognition()
       this.finalizeSession(true)
     }, STOP_SAFETY_TIMEOUT_MS)
   }
 
   cancel(): void {
-    this.clearStopSafetyTimer()
+    this.sessionId += 1
+    this.abortExistingRecognition()
     this.lastMicStoppedAt = Date.now()
     this.shouldEmitResult = false
     this.hasEmittedFinal = false
     this.latestTranscript = ''
-
-    if (this.recognition) {
-      const current = this.recognition
-      this.recognition = null
-      try {
-        current.abort()
-      } catch {
-        // Ignore abort errors
-      }
-    }
 
     if (this.isListening) {
       this.isListening = false

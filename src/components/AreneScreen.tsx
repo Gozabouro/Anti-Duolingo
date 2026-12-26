@@ -1,4 +1,4 @@
-import { Lock, Mic, SendHorizontal, Square, Volume2 } from 'lucide-react'
+import { Keyboard, Lock, Mic, SendHorizontal, Square, Volume2 } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -38,10 +38,7 @@ interface AreneScreenProps {
   onRetryLastMessage: () => void
 }
 
-const WAVE_BARS = [
-  0.32, 0.48, 0.65, 0.42, 0.84, 0.96, 0.72, 0.56, 0.9, 1.0, 0.78, 0.94, 0.68, 0.5, 0.86, 0.74,
-  0.52, 0.62, 0.4, 0.28,
-]
+const COMPACT_WAVE_BARS = [0.35, 0.72, 0.5, 0.95, 0.65, 1.0, 0.78, 0.48, 0.88, 0.42]
 
 function formatChrono(ms: number): string {
   const clampedSeconds = Math.max(0, Math.ceil(ms / 1000))
@@ -95,6 +92,8 @@ export function AreneScreen({
 }: AreneScreenProps) {
   const [inputText, setInputText] = useState('')
   const [isSpikeFlashing, setIsSpikeFlashing] = useState(false)
+  // Instant per-turn keyboard fallback toggle while in Vocal Mode (without leaving the run)
+  const [quickKeyboardOverride, setQuickKeyboardOverride] = useState(false)
 
   // Tap-to-Talk state (Mode Vocal, Android-hardened)
   const [isPlayerSpeaking, setIsPlayerSpeaking] = useState(false)
@@ -111,6 +110,7 @@ export function AreneScreen({
   const isBulletTimeLocked = bulletTimeCharges <= 0 && !isBulletTimeActive
   const isBulletTimeDisabled = isBulletTimeLocked || isChronoPaused || isClosingBeat
   const isUrgentChrono = remainingMs <= 15_000 && !isChronoPaused
+  const showKeyboardInput = playMode === 'stealth' || quickKeyboardOverride
 
   // Trigger short horizontal shake + red flash whenever player raises suspicion (suspicion_delta > 0)
   useEffect(() => {
@@ -181,14 +181,19 @@ export function AreneScreen({
   const handleBulletTimePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault()
     if (isBulletTimeDisabled) return
+    // Ensure Bullet-Time never leaves an active mic session stuck
+    if (isPlayerSpeaking) {
+      audioService.cancelPushToTalk()
+      setIsPlayerSpeaking(false)
+      setLiveTranscript('')
+    }
     onStartBulletTime()
   }
 
-  // Tap-to-Talk: 1st tap starts recording, 2nd tap stops & sends
+  // Tap-to-Talk: 1st tap aborts any old Android STT & starts a brand-new instance, 2nd tap stops & sends
   const handleVocalToggle = () => {
     if (isLoading || isClosingBeat) return
 
-    // 2nd tap: stop recording immediately & flush latest transcript
     if (isPlayerSpeaking) {
       setIsPlayerSpeaking(false)
       audioService.stopPushToTalk()
@@ -235,12 +240,29 @@ export function AreneScreen({
     }
   }
 
+  const handleToggleQuickKeyboard = () => {
+    if (!quickKeyboardOverride) {
+      audioService.cancelPushToTalk()
+      setIsPlayerSpeaking(false)
+      setLiveTranscript('')
+      setVocalFeedback(null)
+      setVocalFallbackRequired(false)
+      setQuickKeyboardOverride(true)
+      window.setTimeout(() => {
+        inputRef.current?.focus()
+      }, 60)
+    } else {
+      setQuickKeyboardOverride(false)
+    }
+  }
+
   const handleFallbackToStealth = () => {
     audioService.cancelPushToTalk()
     setIsPlayerSpeaking(false)
     setLiveTranscript('')
     setVocalFallbackRequired(false)
     setVocalFeedback(null)
+    setQuickKeyboardOverride(false)
     onSwitchToStealth()
     window.setTimeout(() => {
       inputRef.current?.focus()
@@ -253,10 +275,9 @@ export function AreneScreen({
   const suspicionBarColor =
     tier === 'cold' ? 'bg-sky-400' : tier === 'amber' ? 'bg-amber-400' : 'bg-red-500'
 
-  // Soundwave synchronized with player mic or Herr Weber TTS
   const isWaveActive = isPlayerSpeaking || isNpcSpeaking
   const waveColor = isBulletTimeActive
-    ? 'bg-sky-300/45'
+    ? 'bg-cyan-300/50'
     : isPlayerSpeaking
       ? 'bg-emerald-400/95'
       : tier === 'cold'
@@ -265,65 +286,161 @@ export function AreneScreen({
           ? 'bg-amber-300/90'
           : 'bg-red-400/95'
 
-  const portraitBorderClass = isBulletTimeActive
-    ? 'border-cyan-300/65 shadow-[0_0_24px_rgba(34,211,238,0.28)]'
-    : isSpikeFlashing
-      ? 'border-red-500 shadow-[0_0_28px_rgba(239,68,68,0.55)]'
-      : portraitMood === 'calm'
-        ? 'border-sky-400/50 shadow-[0_14px_34px_rgba(0,0,0,0.75)]'
-        : portraitMood === 'suspicious'
-          ? 'border-amber-400/65 shadow-[0_14px_34px_rgba(217,119,6,0.22)]'
-          : 'border-red-500/80 shadow-[0_14px_36px_rgba(220,38,38,0.32)]'
-
-  const speakingHaloColorClass =
-    portraitMood === 'calm'
-      ? 'ring-sky-400/65 bg-sky-400/20'
+  const dialogueBorderClass = isSpikeFlashing
+    ? 'border-red-500 shadow-[0_0_24px_rgba(239,68,68,0.4)]'
+    : portraitMood === 'calm'
+      ? 'border-sky-400/35'
       : portraitMood === 'suspicious'
-        ? 'ring-amber-400/70 bg-amber-400/20'
-        : 'ring-red-500/75 bg-red-500/25'
+        ? 'border-amber-400/50'
+        : 'border-red-500/65'
+
+  const npcBadgeClass =
+    portraitMood === 'calm'
+      ? 'bg-sky-400/15 text-sky-200 border-sky-400/30'
+      : portraitMood === 'suspicious'
+        ? 'bg-amber-400/15 text-amber-200 border-amber-400/35'
+        : 'bg-red-500/20 text-red-200 border-red-500/40'
 
   return (
-    <main className="relative z-10 flex h-full flex-col justify-between overflow-hidden px-5 pt-4 pb-5">
-      <h1 className="sr-only">Gleis 7 — L’Arène</h1>
+    <main className="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden bg-zinc-950">
+      <h1 className="sr-only">L’Arène — {npcName}</h1>
 
-      {/* Full-screen Neo-Noir Scene Backdrop + Dark Readability Gradient */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+      {/* ====================================================================
+          FULL-BLEED HERO NPC PORTRAIT (Top ~58%, dissolving smoothly to dark)
+         ==================================================================== */}
+      <div
+        id="arena-npc-portrait"
+        key={isSpikeFlashing ? `spike-${suspicionSpikeKey}` : 'steady'}
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[58%] overflow-hidden ${
+          isSpikeFlashing ? 'animate-portrait-shake' : ''
+        }`}
+      >
+        {/* Subtle scene backdrop layer underneath */}
         <img
           src={sceneVisuals.backgroundUrl}
           alt=""
-          className={`h-full w-full object-cover object-center transition-all duration-500 ${
-            isBulletTimeActive ? 'scale-[1.02] opacity-35 grayscale' : 'opacity-45'
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-30"
+        />
+
+        {/* Hero NPC Portrait with Ken Burns breathing & Bullet-Time cryo freeze */}
+        <div
+          className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
+            isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
+          }`}
+        >
+          {sceneVisuals.hasDistinctMoodPortraits ? (
+            <>
+              <img
+                src={sceneVisuals.portraits.calm}
+                alt={`${npcName} calme`}
+                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                  portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <img
+                src={sceneVisuals.portraits.suspicious}
+                alt={`${npcName} méfiant`}
+                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                  portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <img
+                src={sceneVisuals.portraits.hostile}
+                alt={`${npcName} hostile`}
+                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                  portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            </>
+          ) : (
+            <>
+              <img
+                src={sceneVisuals.portraits.calm}
+                alt={npcName}
+                className="absolute inset-0 h-full w-full object-cover object-top"
+              />
+              {/* Progressive amber -> crimson tension wash for single-portrait NPCs */}
+              <div
+                aria-hidden="true"
+                className={`absolute inset-0 transition-colors duration-700 ${
+                  portraitMood === 'calm'
+                    ? 'bg-transparent'
+                    : portraitMood === 'suspicious'
+                      ? 'bg-amber-500/18 mix-blend-color'
+                      : 'bg-red-600/28 mix-blend-color'
+                }`}
+              />
+            </>
+          )}
+        </div>
+
+        {/* Top scrim so Chrono & Suspicion bar stay razor-sharp */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-zinc-950/80 via-zinc-950/35 to-transparent"
+        />
+
+        {/* Smooth bottom dissolve into zinc-950 UI */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-zinc-950 via-zinc-950/70 to-transparent"
+        />
+
+        {/* Speaking subtle luminous top rim glow */}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 transition-opacity duration-300 ${
+            isNpcSpeaking && !isBulletTimeActive ? 'animate-speaking-halo opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            boxShadow:
+              portraitMood === 'calm'
+                ? 'inset 0 0 42px rgba(56, 189, 248, 0.25)'
+                : portraitMood === 'suspicious'
+                  ? 'inset 0 0 42px rgba(245, 158, 11, 0.28)'
+                  : 'inset 0 0 46px rgba(239, 68, 68, 0.35)',
+          }}
+        />
+
+        {/* Bullet-Time Cold Cyan Veil */}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 bg-cyan-400/20 transition-opacity duration-200 ${
+            isBulletTimeActive ? 'opacity-100' : 'opacity-0'
           }`}
         />
+
+        {/* Suspicion Spike Red Flash */}
         <div
-          className={`absolute inset-0 transition-colors duration-300 ${
-            isBulletTimeActive
-              ? 'bg-gradient-to-b from-[#040B14]/85 via-[#061826]/72 to-[#040A12]/96'
-              : 'bg-gradient-to-b from-[#0A0A0F]/82 via-[#0A0A0F]/62 to-[#0A0A0F]/95'
+          aria-hidden="true"
+          className={`absolute inset-0 bg-red-500/30 transition-opacity duration-200 ${
+            isSpikeFlashing ? 'opacity-100' : 'opacity-0'
           }`}
         />
       </div>
 
-      {/* TOP: Chrono (01:30) + Suspicion Bar (Zero numeric score, Zero menu) */}
-      <header className="space-y-2.5">
+      {/* ====================================================================
+          TOP HUD: Chrono + Non-Numeric Suspicion Bar (Règle Zéro Cockpit)
+         ==================================================================== */}
+      <header className="relative z-20 space-y-2 px-5 pt-4">
         <div className="flex items-center justify-center">
           <time
             id="arena-chrono"
-            className={`font-mono text-3xl font-bold tracking-[0.12em] tabular-nums transition-all duration-300 ${
+            className={`font-mono text-3xl font-bold tracking-[0.12em] tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] transition-all duration-300 ${
               isChronoPaused
                 ? 'text-slate-400 opacity-60'
                 : isBulletTimeActive
                   ? 'text-cyan-300'
                   : isUrgentChrono
                     ? 'animate-pulse text-red-400'
-                    : 'text-slate-100'
+                    : 'text-slate-50'
             }`}
           >
             {formatChrono(remainingMs)}
           </time>
         </div>
 
-        {/* Pure tactile Suspicion gauge — starts at 35%, NO numeric digit per Règle Zéro Cockpit */}
         <div
           id="arena-suspicion-bar"
           role="progressbar"
@@ -331,7 +448,7 @@ export function AreneScreen({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(suspicion)}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]"
+          className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.14] shadow-sm"
         >
           <div
             className={`h-full rounded-full transition-all duration-500 ease-out ${suspicionBarColor}`}
@@ -340,228 +457,35 @@ export function AreneScreen({
         </div>
       </header>
 
-      {/* CENTER: Dynamic NPC Portrait + Synchronized Soundwave + NPC Dialogue */}
-      <section
-        aria-live="polite"
-        className="relative my-auto flex flex-col items-center justify-center px-2 text-center"
-      >
-        {/* Dynamic Neo-Noir NPC Portrait with Micro-Animations */}
-        <div
-          key={isSpikeFlashing ? `spike-${suspicionSpikeKey}` : 'steady'}
-          className={`relative mb-4 ${isSpikeFlashing ? 'animate-portrait-shake' : ''}`}
-        >
-          {/* Luminous Pulsing Halo when NPC Voice is Speaking */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute -inset-2 rounded-[22px] blur-md ring-2 transition-opacity duration-300 ${speakingHaloColorClass} ${
-              isNpcSpeaking && !isBulletTimeActive
-                ? 'animate-speaking-halo opacity-100'
-                : 'opacity-0'
-            }`}
-          />
-
-          {/* Rounded-Square Neo-Noir Portrait Frame */}
-          <div
-            id="arena-npc-portrait"
-            className={`relative h-32 w-32 overflow-hidden rounded-2xl border-2 bg-[#0A0A0F] transition-all duration-500 sm:h-36 sm:w-36 ${portraitBorderClass}`}
-          >
-            {/* Cross-fading portrait layers (preloaded for 0ms flicker-free mood transitions) */}
-            <div
-              className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
-                isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
-              }`}
-            >
-              {sceneVisuals.hasDistinctMoodPortraits ? (
-                <>
-                  <img
-                    src={sceneVisuals.portraits.calm}
-                    alt={`${npcName} calme`}
-                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                      portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
-                  <img
-                    src={sceneVisuals.portraits.suspicious}
-                    alt={`${npcName} méfiant`}
-                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                      portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
-                  <img
-                    src={sceneVisuals.portraits.hostile}
-                    alt={`${npcName} hostile`}
-                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                      portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
-                </>
-              ) : (
-                <>
-                  <img
-                    src={sceneVisuals.portraits.calm}
-                    alt={npcName}
-                    className="absolute inset-0 h-full w-full object-cover object-top"
-                  />
-                  {/* Progressive amber -> crimson tension wash for single-portrait NPC (Frau Vogel) */}
-                  <div
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute inset-0 transition-colors duration-700 ${
-                      portraitMood === 'calm'
-                        ? 'bg-transparent'
-                        : portraitMood === 'suspicious'
-                          ? 'bg-amber-500/20 mix-blend-color'
-                          : 'bg-red-600/30 mix-blend-color'
-                    }`}
-                  />
-                </>
-              )}
-            </div>
-
-            {/* Subtle bottom vignette inside portrait frame */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
-            />
-
-            {/* Bullet-Time Cold Cyan Overlay */}
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute inset-0 bg-cyan-400/20 transition-opacity duration-200 ${
-                isBulletTimeActive ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-
-            {/* Suspicion Spike Red Flash Overlay */}
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute inset-0 bg-red-500/35 transition-opacity duration-200 ${
-                isSpikeFlashing ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-          </div>
-        </div>
-
-        {/* Animated Soundwave synchronized with NPC TTS & Player Mic */}
-        <div aria-hidden="true" className="flex h-10 items-center justify-center gap-1.5">
-          {WAVE_BARS.map((weight, index) => {
-            const amplitudeScale = isBulletTimeActive
-              ? 0.35
-              : isPlayerSpeaking
-                ? 1.0
-                : isNpcSpeaking
-                  ? 0.92
-                  : isLoading
-                    ? 0.6
-                    : 0.32
-
-            const barHeight = Math.round(8 + weight * 30 * amplitudeScale)
-            const speedSeconds = isBulletTimeActive
-              ? 4.0
-              : isPlayerSpeaking
-                ? 0.52
-                : isNpcSpeaking
-                  ? 0.72
-                  : isLoading
-                    ? 0.65
-                    : 2.5
-
-            const style = {
-              height: `${barHeight}px`,
-              '--wave-duration': `${speedSeconds + (index % 4) * 0.14}s`,
-              '--wave-delay': `${(index * 0.06).toFixed(2)}s`,
-            } as CSSProperties
-
-            return (
-              <span
-                key={index}
-                style={style}
-                className={`animate-wave-bar w-1 rounded-full transition-[height,background-color,opacity] duration-300 ${waveColor} ${
-                  isWaveActive ? 'opacity-100' : 'opacity-65'
-                }`}
-              />
-            )
-          })}
-        </div>
-
-        {/* NPC Written Line (shown in BOTH Stealth & Vocal modes as browser-TTS safety net) */}
-        <div className="mt-4 flex min-h-[88px] max-w-[340px] flex-col items-center">
-          {isLoading ? (
-            <p className="font-mono text-xs tracking-wider text-slate-400">...</p>
-          ) : (
-            <>
-              <p
-                id="arena-ephemeral-dialogue"
-                style={{
-                  opacity: playMode === 'vocal' ? Math.max(0.28, textOpacity) : textOpacity,
-                  filter:
-                    playMode === 'stealth' && textOpacity < 0.5
-                      ? `blur(${((0.5 - textOpacity) * 3.5).toFixed(1)}px)`
-                      : 'none',
-                }}
-                className="text-lg leading-snug font-medium tracking-tight text-slate-100 transition-[opacity,filter] duration-150 select-none"
-              >
-                « {currentTurn.dialogue_de} »
-              </p>
-
-              {/* Discreet Replay Button */}
-              {!isClosingBeat && (
-                <button
-                  id="btn-replay-dialogue"
-                  type="button"
-                  onClick={onReplayDialogue}
-                  aria-label={`Réécouter la réplique de ${npcName}`}
-                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 font-mono text-[10.5px] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200 active:scale-95"
-                >
-                  <Volume2
-                    className={`h-3 w-3 ${isNpcSpeaking ? 'animate-pulse text-sky-300' : 'text-slate-400'}`}
-                  />
-                  <span>Réécouter</span>
-                </button>
-              )}
-
-              {/* Live Voice Capture Preview (Mode Vocal) */}
-              {playMode === 'vocal' && isPlayerSpeaking && (
-                <p
-                  id="arena-live-transcript"
-                  className="mt-3 text-sm leading-snug font-medium text-emerald-300/95"
-                >
-                  {liveTranscript ? `« ${liveTranscript} »` : 'Écoute en allemand (de-DE)...'}
-                </p>
-              )}
-
-              {playMode === 'vocal' && !isPlayerSpeaking && vocalFeedback && !vocalFallbackRequired && (
-                <p className="mt-3 font-mono text-[11px] text-amber-300/90">{vocalFeedback}</p>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Clean fallback banner if Tap-to-Talk is unsupported or mic permission refused */}
+      {/* ====================================================================
+          BOTTOM STACK: Neo-Noir Dialogue Box + Thumb-Zone Controls
+         ==================================================================== */}
+      <div className="mt-auto flex flex-col gap-2.5 px-4 pb-4">
+        {/* Recovery / Fallback Banners (only when needed) */}
         {vocalFallbackRequired && vocalFeedback && (
-          <div className="noir-glass-heavy mt-3 w-full max-w-[350px] rounded-xl p-3.5 text-left">
+          <div className="relative z-20 rounded-xl border border-amber-400/30 bg-zinc-950/95 p-3 backdrop-blur-md">
             <p className="text-xs leading-relaxed text-amber-200">{vocalFeedback}</p>
             <button
               id="btn-fallback-stealth"
               type="button"
               onClick={handleFallbackToStealth}
-              className="mt-2.5 w-full rounded-lg bg-slate-100 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-white"
+              className="mt-2 w-full rounded-lg bg-slate-100 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-white"
             >
               Basculer en Mode Furtif (Clavier)
             </button>
           </div>
         )}
 
-        {/* Non-cockpit recovery banner ONLY if network / API key error happens mid-run */}
         {apiError && (
-          <div className="noir-glass-heavy mt-3 w-full max-w-[350px] rounded-xl p-3.5 text-left">
+          <div className="relative z-20 rounded-xl border border-rose-500/35 bg-zinc-950/95 p-3 backdrop-blur-md">
             <p className="text-xs leading-relaxed text-rose-200">{apiError.message}</p>
-            <div className="mt-2.5 flex gap-2">
+            <div className="mt-2 flex gap-2">
               {apiError.isAuthError && (
                 <button
                   id="btn-arena-fix-apikey"
                   type="button"
                   onClick={onOpenApiModal}
-                  className="flex-1 rounded-lg bg-slate-100 py-2 text-xs font-semibold text-slate-950"
+                  className="flex-1 rounded-lg bg-slate-100 py-1.5 text-xs font-semibold text-slate-950"
                 >
                   Clé API
                 </button>
@@ -570,117 +494,263 @@ export function AreneScreen({
                 id="btn-arena-retry"
                 type="button"
                 onClick={onRetryLastMessage}
-                className="flex-1 rounded-lg border border-white/15 bg-white/[0.06] py-2 text-xs font-medium text-slate-100"
+                className="flex-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-xs font-medium text-slate-100"
               >
                 Réessayer
               </button>
             </div>
           </div>
         )}
-      </section>
 
-      {/* SCREEN 3: Instant 0ms Pre-calculated Bullet-Time Overlay */}
-      <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} />
+        {/* NEO-NOIR DIALOGUE BOX */}
+        <section
+          aria-live="polite"
+          className={`relative z-20 rounded-2xl border bg-zinc-950/90 px-4 py-3 backdrop-blur-md transition-all duration-300 ${dialogueBorderClass}`}
+        >
+          {/* Top Row: NPC Name Badge + Compact Inline Soundwave + Discreet Replay */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase ${npcBadgeClass}`}
+              >
+                {npcName}
+              </span>
 
-      {/* BOTTOM THUMB ZONE: Strictly 2 Interactive Controls */}
-      <footer className="relative z-40 space-y-2.5">
-        {/* Control 1: Rapid Stealth Input + Always-visible Send Button OR Tap-to-Talk Button */}
-        {playMode === 'stealth' ? (
-          <form onSubmit={handleSubmit} className="relative flex items-center">
-            <input
-              ref={inputRef}
-              id="input-stealth-reply"
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              disabled={isLoading || isClosingBeat}
-              placeholder="Répondre en allemand..."
-              enterKeyHint="send"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="noir-glass w-full rounded-xl py-3.5 pr-14 pl-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-white/25 focus:outline-none disabled:opacity-50"
-            />
-            <button
-              id="btn-submit-stealth"
-              type="submit"
-              disabled={!hasDraftInput || isLoading || isClosingBeat}
-              aria-label="Envoyer la réplique"
-              className={`absolute right-2 flex h-9 w-9 items-center justify-center rounded-lg transition-all active:scale-95 ${
-                hasDraftInput && !isLoading && !isClosingBeat
-                  ? 'bg-slate-100 text-slate-950 shadow-sm hover:bg-white'
-                  : 'bg-white/[0.06] text-slate-500'
-              }`}
+              {/* Compact Inline Animated Soundwave */}
+              <div aria-hidden="true" className="flex h-4 items-center gap-[3px]">
+                {COMPACT_WAVE_BARS.map((weight, index) => {
+                  const amplitudeScale = isBulletTimeActive
+                    ? 0.35
+                    : isPlayerSpeaking
+                      ? 1.0
+                      : isNpcSpeaking
+                        ? 0.92
+                        : isLoading
+                          ? 0.65
+                          : 0.28
+
+                  const barHeight = Math.round(4 + weight * 12 * amplitudeScale)
+                  const speedSeconds = isBulletTimeActive
+                    ? 3.8
+                    : isPlayerSpeaking
+                      ? 0.5
+                      : isNpcSpeaking
+                        ? 0.68
+                        : isLoading
+                          ? 0.65
+                          : 2.4
+
+                  const style = {
+                    height: `${barHeight}px`,
+                    '--wave-duration': `${speedSeconds + (index % 3) * 0.14}s`,
+                    '--wave-delay': `${(index * 0.06).toFixed(2)}s`,
+                  } as CSSProperties
+
+                  return (
+                    <span
+                      key={index}
+                      style={style}
+                      className={`animate-wave-bar w-[2.5px] rounded-full transition-[height,background-color] duration-200 ${waveColor} ${
+                        isWaveActive ? 'opacity-100' : 'opacity-60'
+                      }`}
+                    />
+                  )
+                })}
+              </div>
+            </div>
+
+            {!isClosingBeat && !isLoading && (
+              <button
+                id="btn-replay-dialogue"
+                type="button"
+                onClick={onReplayDialogue}
+                aria-label={`Réécouter la réplique de ${npcName}`}
+                className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-95"
+              >
+                <Volume2
+                  className={`h-3 w-3 ${isNpcSpeaking ? 'animate-pulse text-sky-300' : 'text-slate-400'}`}
+                />
+                <span>Réécouter</span>
+              </button>
+            )}
+          </div>
+
+          {/* NPC Dialogue Line */}
+          <div className="mt-2.5 min-h-[44px]">
+            {isLoading ? (
+              <p className="font-mono text-xs tracking-widest text-slate-400">...</p>
+            ) : (
+              <p
+                id="arena-ephemeral-dialogue"
+                style={{
+                  opacity: playMode === 'vocal' ? Math.max(0.32, textOpacity) : textOpacity,
+                  filter:
+                    playMode === 'stealth' && textOpacity < 0.5
+                      ? `blur(${((0.5 - textOpacity) * 3).toFixed(1)}px)`
+                      : 'none',
+                }}
+                className="text-[16.5px] leading-snug font-medium tracking-tight text-slate-50 transition-[opacity,filter] duration-150 select-none"
+              >
+                « {currentTurn.dialogue_de} »
+              </p>
+            )}
+          </div>
+
+          {/* Live Voice Capture / Transient Feedback inside Dialogue Box */}
+          {playMode === 'vocal' && !quickKeyboardOverride && isPlayerSpeaking && (
+            <p
+              id="arena-live-transcript"
+              className="mt-2 border-t border-white/[0.07] pt-2 text-xs leading-snug font-medium text-emerald-300"
             >
-              <SendHorizontal className="h-4 w-4" />
-            </button>
-          </form>
-        ) : (
+              {liveTranscript ? `« ${liveTranscript} »` : 'Écoute en allemand (de-DE)...'}
+            </p>
+          )}
+
+          {playMode === 'vocal' &&
+            !quickKeyboardOverride &&
+            !isPlayerSpeaking &&
+            vocalFeedback &&
+            !vocalFallbackRequired && (
+              <p className="mt-2 border-t border-white/[0.07] pt-2 font-mono text-[11px] text-amber-300/90">
+                {vocalFeedback}
+              </p>
+            )}
+        </section>
+
+        {/* THUMB-ZONE CONTROLS */}
+        <footer className="space-y-2">
+          {/* Control 1: Rapid Keyboard Input OR Tap-to-Talk + Discreet Keyboard Toggle */}
+          {showKeyboardInput ? (
+            <div className="flex items-center gap-2">
+              <form onSubmit={handleSubmit} className="relative flex flex-1 items-center">
+                <input
+                  ref={inputRef}
+                  id="input-stealth-reply"
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  disabled={isLoading || isClosingBeat}
+                  placeholder="Répondre en allemand..."
+                  enterKeyHint="send"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full rounded-xl border border-white/12 bg-zinc-900/90 py-3 pr-12 pl-3.5 text-base text-slate-100 placeholder:text-slate-500 focus:border-white/30 focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  id="btn-submit-stealth"
+                  type="submit"
+                  disabled={!hasDraftInput || isLoading || isClosingBeat}
+                  aria-label="Envoyer la réplique"
+                  className={`absolute right-1.5 flex h-9 w-9 items-center justify-center rounded-lg transition-all active:scale-95 ${
+                    hasDraftInput && !isLoading && !isClosingBeat
+                      ? 'bg-slate-100 text-slate-950 shadow-sm hover:bg-white'
+                      : 'bg-white/[0.06] text-slate-500'
+                  }`}
+                >
+                  <SendHorizontal className="h-4 w-4" />
+                </button>
+              </form>
+
+              {/* Quick return to Mic if player used temporary keyboard override in Vocal mode */}
+              {playMode === 'vocal' && quickKeyboardOverride && (
+                <button
+                  id="btn-return-to-vocal"
+                  type="button"
+                  onClick={handleToggleQuickKeyboard}
+                  aria-label="Revenir au micro"
+                  title="Revenir au micro"
+                  className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-zinc-900/90 text-sky-300 transition-colors hover:bg-white/[0.08] active:scale-95"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                id="btn-vocal-talk"
+                type="button"
+                onClick={handleVocalToggle}
+                disabled={isLoading || isClosingBeat}
+                aria-pressed={isPlayerSpeaking}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-xl border py-3.5 text-sm font-semibold tracking-wide transition-all active:scale-[0.99] disabled:opacity-50 ${
+                  isPlayerSpeaking
+                    ? 'border-emerald-400/55 bg-emerald-950/75 text-emerald-100 shadow-inner'
+                    : 'border-white/12 bg-zinc-900/90 text-slate-100 hover:bg-zinc-800/90'
+                }`}
+              >
+                {isPlayerSpeaking ? (
+                  <Square className="h-3.5 w-3.5 fill-emerald-300 text-emerald-300" />
+                ) : (
+                  <Mic className="h-4 w-4 text-sky-300" />
+                )}
+                <span>{isPlayerSpeaking ? 'APPUYER POUR ENVOYER' : 'APPUYER POUR PARLER'}</span>
+              </button>
+
+              {/* Discreet instant keyboard switch for Android mic fallback on a turn */}
+              <button
+                id="btn-quick-keyboard"
+                type="button"
+                onClick={handleToggleQuickKeyboard}
+                disabled={isLoading || isClosingBeat}
+                aria-label="Basculer vers le clavier"
+                title="Répondre au clavier"
+                className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-zinc-900/90 text-slate-300 transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95 disabled:opacity-50"
+              >
+                <Keyboard className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Control 2: BULLET-TIME (z-[60] so player's thumb holds cleanly over z-50 opaque overlay) */}
           <button
-            id="btn-vocal-talk"
+            id="btn-bullet-time"
             type="button"
-            onClick={handleVocalToggle}
-            disabled={isLoading || isClosingBeat}
-            aria-pressed={isPlayerSpeaking}
-            className={`flex w-full items-center justify-center gap-2.5 rounded-xl border py-3.5 text-sm font-semibold tracking-wide transition-all active:scale-[0.99] disabled:opacity-50 ${
-              isPlayerSpeaking
-                ? 'border-emerald-400/50 bg-emerald-950/60 text-emerald-100 shadow-inner'
-                : 'noir-glass text-slate-100 hover:bg-white/[0.08]'
+            disabled={isBulletTimeDisabled}
+            onPointerDown={handleBulletTimePointerDown}
+            onContextMenu={(e) => e.preventDefault()}
+            aria-pressed={isBulletTimeActive}
+            aria-disabled={isBulletTimeDisabled}
+            className={`no-touch-callout relative z-[60] flex w-full items-center justify-between rounded-xl border px-4 py-3.5 transition-all duration-150 ${
+              isBulletTimeActive
+                ? 'border-cyan-400/55 bg-cyan-950/85 text-cyan-100 shadow-inner'
+                : isBulletTimeLocked
+                  ? 'cursor-not-allowed border-white/[0.05] bg-zinc-900/50 text-slate-600 opacity-50'
+                  : isBulletTimeDisabled
+                    ? 'cursor-not-allowed border-white/[0.06] bg-zinc-900/60 text-slate-500 opacity-60'
+                    : 'border-white/[0.1] bg-zinc-900/85 text-slate-200 hover:bg-zinc-800/90 active:scale-[0.99]'
             }`}
           >
-            {isPlayerSpeaking ? (
-              <Square className="h-3.5 w-3.5 fill-emerald-300 text-emerald-300" />
-            ) : (
-              <Mic className="h-4 w-4 text-sky-300" />
-            )}
-            <span>{isPlayerSpeaking ? 'APPUYER POUR ENVOYER' : 'APPUYER POUR PARLER'}</span>
+            <span className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.18em] uppercase">
+              {isBulletTimeLocked && <Lock className="h-3.5 w-3.5 text-slate-600" />}
+              <span>Bullet-Time</span>
+            </span>
+
+            {/* 3 Sang-froid visual pips (no numeric score) */}
+            <span className="flex items-center gap-1.5" aria-hidden="true">
+              {[0, 1, 2].map((pipIdx) => {
+                const isFilled = pipIdx < bulletTimeCharges
+                return (
+                  <span
+                    key={pipIdx}
+                    className={`h-2 w-5 rounded-full transition-all duration-300 ${
+                      isFilled
+                        ? isBulletTimeActive
+                          ? 'bg-cyan-300'
+                          : 'bg-sky-400/90'
+                        : 'bg-white/10'
+                    }`}
+                  />
+                )
+              })}
+            </span>
           </button>
-        )}
+        </footer>
+      </div>
 
-        {/* Control 2: BULLET-TIME (Hold to open, 3 Sang-froid pips, locked at 0) */}
-        <button
-          id="btn-bullet-time"
-          type="button"
-          disabled={isBulletTimeDisabled}
-          onPointerDown={handleBulletTimePointerDown}
-          onContextMenu={(e) => e.preventDefault()}
-          aria-pressed={isBulletTimeActive}
-          aria-disabled={isBulletTimeDisabled}
-          className={`no-touch-callout flex w-full items-center justify-between rounded-xl border px-4 py-3.5 transition-all duration-150 ${
-            isBulletTimeActive
-              ? 'border-sky-400/45 bg-sky-950/65 text-sky-100 shadow-inner'
-              : isBulletTimeLocked
-                ? 'cursor-not-allowed border-white/[0.04] bg-white/[0.015] text-slate-600 opacity-50'
-                : isBulletTimeDisabled
-                  ? 'cursor-not-allowed border-white/[0.06] bg-white/[0.025] text-slate-500 opacity-60'
-                  : 'border-white/[0.09] bg-white/[0.04] text-slate-200 hover:bg-white/[0.07] active:scale-[0.99]'
-          }`}
-        >
-          <span className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.18em] uppercase">
-            {isBulletTimeLocked && <Lock className="h-3.5 w-3.5 text-slate-600" />}
-            <span>Bullet-Time</span>
-          </span>
-
-          {/* 3 Sang-froid visual pips (no numeric score) */}
-          <span className="flex items-center gap-1.5" aria-hidden="true">
-            {[0, 1, 2].map((pipIdx) => {
-              const isFilled = pipIdx < bulletTimeCharges
-              return (
-                <span
-                  key={pipIdx}
-                  className={`h-2 w-5 rounded-full transition-all duration-300 ${
-                    isFilled
-                      ? isBulletTimeActive
-                        ? 'bg-sky-300'
-                        : 'bg-sky-400/90'
-                      : 'bg-white/10'
-                  }`}
-                />
-              )
-            })}
-          </span>
-        </button>
-      </footer>
+      {/* SCREEN 3: 100% Opaque Full-Screen Bullet-Time Overlay (z-50) */}
+      <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} />
     </main>
   )
 }

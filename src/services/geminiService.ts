@@ -40,11 +40,13 @@ const RESPONSE_SCHEMA = {
     },
     safe_chunk_de: {
       type: 'STRING',
-      description: 'Un des 5 chunks A1 du deck du joueur pertinent pour répondre à dialogue_de.',
+      description:
+        'Réponse allemande A0/A1 ultra-courte (2 à 5 mots) répondant directement et logiquement à dialogue_de.',
     },
     risky_chunk_de: {
       type: 'STRING',
-      description: 'Une phrase allemande très simple A1 (4 à 7 mots) pour avancer plus vite.',
+      description:
+        'Réponse allemande A1+ (4 à 7 mots) répondant directement et logiquement à dialogue_de pour avancer plus vite.',
     },
     risky_chunk_hint_fr: {
       type: 'STRING',
@@ -140,9 +142,12 @@ RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
    - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
    - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens ; ex. "bar" = "en espèces / liquide").
    - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de traduction approximative).
-4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Lukas le dise) :
+4. COHÉRENCE STRICTE BULLET-TIME ("safe_chunk_de" et "risky_chunk_de") :
+   - RÈGLE ABSOLUE : "safe_chunk_de" (2 à 5 mots, niveau A0/A1) et "risky_chunk_de" (4 à 7 mots, niveau A1+) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à la question ou l'ordre que le PNJ vient de poser dans "dialogue_de" !
+   - Exemple : si le PNJ demande "Wohin fährt Ihr Zug?", "safe_chunk_de" doit être "Nach München!" ou "Nach Berlin!" — JAMAIS une Munition générique hors-sujet comme "Mein Zug fährt!".
+   - Munitions de référence du joueur (n'en utilise une dans "safe_chunk_de" QUE si elle répond directement et logiquement à "dialogue_de", sinon génère une réponse A1 directe de 2 à 5 mots) :
 ${deckList}
-5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour débloquer la situation avec Lukas, avec son sens exact en français dans "risky_chunk_hint_fr".
+5. "risky_chunk_de" : Une réponse allemande A1+ naturelle et directe que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) répondant directement à "dialogue_de", avec son sens exact en français dans "risky_chunk_hint_fr".
 
 DYNAMIQUE DE MÉFIANCE / IMPATIENCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
 - Si le joueur parle en français/anglais, insulte ou bloque la file sans répondre en allemand : "suspicion_delta" entre +15 et +35. Lukas s'impatiente ("Auf Deutsch, bitte!" ou "Schnell, Leute warten!").
@@ -182,9 +187,12 @@ RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
    - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
    - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens).
    - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de traduction approximative ou mot à mot bancal).
-4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Herr Brandt le dise) :
+4. COHÉRENCE STRICTE BULLET-TIME ("safe_chunk_de" et "risky_chunk_de") :
+   - RÈGLE ABSOLUE : "safe_chunk_de" (2 à 5 mots, niveau A0/A1) et "risky_chunk_de" (4 à 7 mots, niveau A1+) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à la question ou l'ordre que Herr Brandt vient de poser dans "dialogue_de" !
+   - Exemple : si Herr Brandt demande "Wohin fahren Sie?", "safe_chunk_de" doit être "Nach München!" — JAMAIS une Munition générique hors-sujet.
+   - Munitions de référence du joueur (n'en utilise une dans "safe_chunk_de" QUE si elle répond directement et logiquement à "dialogue_de", sinon génère une réponse A1 directe de 2 à 5 mots) :
 ${deckList}
-5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour rassurer Herr Brandt, avec son sens exact en français dans "risky_chunk_hint_fr".
+5. "risky_chunk_de" : Une réponse allemande A1+ naturelle et directe que le JOUEUR peut dire (4 à 7 mots, présent simple) répondant directement à "dialogue_de", avec son sens exact en français dans "risky_chunk_hint_fr".
 
 DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
 - Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Herr Brandt répond très court ("Auf Deutsch, bitte!" ou "Kein Ticket? Stopp!").
@@ -225,9 +233,12 @@ RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
    - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
    - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens).
    - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de traduction approximative ou mot à mot bancal).
-4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Frau Vogel le dise) :
+4. COHÉRENCE STRICTE BULLET-TIME ("safe_chunk_de" et "risky_chunk_de") :
+   - RÈGLE ABSOLUE : "safe_chunk_de" (2 à 5 mots, niveau A0/A1) et "risky_chunk_de" (4 à 7 mots, niveau A1+) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à la question ou l'ordre que Frau Vogel vient de poser dans "dialogue_de" !
+   - Exemple : si Frau Vogel demande "Wie ist Ihr Name?", "safe_chunk_de" doit être "Ich heiße Alex." — JAMAIS une Munition générique hors-sujet.
+   - Munitions de référence du joueur (n'en utilise une dans "safe_chunk_de" QUE si elle répond directement et logiquement à "dialogue_de", sinon génère une réponse A1 directe de 2 à 5 mots) :
 ${deckList}
-5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour convaincre Frau Vogel, avec son sens exact en français dans "risky_chunk_hint_fr".
+5. "risky_chunk_de" : Une réponse allemande A1+ naturelle et directe que le JOUEUR peut dire (4 à 7 mots, présent simple) répondant directement à "dialogue_de", avec son sens exact en français dans "risky_chunk_hint_fr".
 
 DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
 - Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Frau Vogel répond très court ("Auf Deutsch, bitte!" ou "Nein, wir schließen!").
@@ -266,9 +277,12 @@ RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
    - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
    - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens ; ex. "fährt" = "part / roule", jamais "rapide").
    - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de contresens ni de traduction mot à mot bancale).
-4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Herr Weber le dise) :
+4. COHÉRENCE STRICTE BULLET-TIME ("safe_chunk_de" et "risky_chunk_de") :
+   - RÈGLE ABSOLUE : "safe_chunk_de" (2 à 5 mots, niveau A0/A1) et "risky_chunk_de" (4 à 7 mots, niveau A1+) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à la question ou l'ordre que Herr Weber vient de poser dans "dialogue_de" !
+   - Exemple : si Herr Weber demande "Wohin fährt Ihr Zug?", "safe_chunk_de" doit être "Nach München!" ou "Nach Berlin!" — JAMAIS une Munition générique hors-sujet comme "Mein Zug fährt!".
+   - Munitions de référence du joueur (n'en utilise une dans "safe_chunk_de" QUE si elle répond directement et logiquement à "dialogue_de", sinon génère une réponse A1 directe de 2 à 5 mots) :
 ${deckList}
-5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour débloquer la situation avec Herr Weber, avec son sens exact en français dans "risky_chunk_hint_fr".
+5. "risky_chunk_de" : Une réponse allemande A1+ naturelle et directe que le JOUEUR peut dire (4 à 7 mots, présent simple) répondant directement à "dialogue_de", avec son sens exact en français dans "risky_chunk_hint_fr".
 
 DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
 - Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Herr Weber répond très court ("Auf Deutsch, bitte!" ou "Stopp! Kein Deutsch?").
