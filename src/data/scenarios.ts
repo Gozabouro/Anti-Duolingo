@@ -9,10 +9,13 @@ export interface SceneVisuals {
     hostile: string
   }
   hasDistinctMoodPortraits: boolean
+  /** Optional subtle visual tint/filter for placeholder assets (e.g. ICE 942 before art pack). */
+  visualFilterClass?: string
 }
 
 export interface SceneConfig {
   id: SceneId
+  shortLabel: string
   timeCode: string
   title: string
   location: string
@@ -71,6 +74,39 @@ export const SCENE_1_MUNITIONS: MunitionChunk[] = [
   },
 ]
 
+export const SCENE_2A_MUNITIONS: MunitionChunk[] = [
+  {
+    id: 'ice-handy',
+    tacticalTagFr: 'Gagner du temps',
+    chunkDe: 'Moment, mein Handy!',
+    meaningFr: 'Un instant, mon téléphone !',
+  },
+  {
+    id: 'ice-ticket',
+    tacticalTagFr: 'Montrer son billet',
+    chunkDe: 'Hier ist mein Ticket.',
+    meaningFr: 'Voici mon billet.',
+  },
+  {
+    id: 'ice-battery',
+    tacticalTagFr: 'Expliquer la panne',
+    chunkDe: 'Ich habe keinen Akku.',
+    meaningFr: "Je n'ai plus de batterie.",
+  },
+  {
+    id: 'ice-destination',
+    tacticalTagFr: 'Donner la destination',
+    chunkDe: 'Ich fahre nach München.',
+    meaningFr: 'Je vais à Munich.',
+  },
+  {
+    id: 'ice-problem',
+    tacticalTagFr: 'Désamorcer',
+    chunkDe: 'Entschuldigung, ein Problem!',
+    meaningFr: 'Excusez-moi, un problème !',
+  },
+]
+
 export const SCENE_2B_MUNITIONS: MunitionChunk[] = [
   {
     id: 'hotel-greet',
@@ -106,6 +142,7 @@ export const SCENE_2B_MUNITIONS: MunitionChunk[] = [
 
 export const SCENE_1_CONFIG: SceneConfig = {
   id: 'scene_1_gleis_7',
+  shortLabel: 'Gleis 7',
   timeCode: '23:42',
   title: 'GLEIS 7',
   location: 'BERLIN HAUPTBAHNHOF',
@@ -161,8 +198,68 @@ export const SCENE_1_CONFIG: SceneConfig = {
   survivalChunkFr: "Signaler immédiatement l'urgence du départ",
 }
 
+export const SCENE_2A_CONFIG: SceneConfig = {
+  id: 'scene_2a_ice',
+  shortLabel: 'ICE 2A',
+  timeCode: '00:05',
+  title: 'ICE 942 · WAGEN 4',
+  location: 'VERS MUNICH · TRAIN DE NUIT',
+  npcName: 'Herr Brandt',
+  npcRole: 'Contrôleur DB',
+  voicePersona: 'male_conductor',
+  ctaLabel: 'ENTRER DANS LE WAGON 4',
+  visuals: {
+    backgroundUrl: '/assets/bg-gleis7.jpg',
+    portraits: {
+      calm: '/assets/weber-calm.jpg',
+      suspicious: '/assets/weber-calm.jpg',
+      hostile: '/assets/weber-calm.jpg',
+    },
+    hasDistinctMoodPortraits: false,
+    visualFilterClass: 'hue-rotate-[18deg] saturate-[0.82] contrast-[1.08]',
+  },
+  durationMs: 90_000,
+  initialSuspicion: 35,
+  initialBulletTimeCharges: 3,
+  bulletTimeSlowFactor: 0.1,
+  briefLines: [
+    'Vous avez attrapé le dernier train. Il est 00:05 dans le wagon 4.',
+    'Herr Brandt, contrôleur strict et pressé, exige votre billet.',
+    'Votre téléphone lâche : évitez l’amende avant le prochain arrêt.',
+  ],
+  munitions: SCENE_2A_MUNITIONS,
+  openingTurn: {
+    dialogue_de: 'Guten Abend! Ihr Ticket, bitte!',
+    pivot_word: 'Ticket',
+    pivot_hint_fr: 'billet de train',
+    safe_chunk_de: 'Moment, mein Handy!',
+    risky_chunk_de: 'Tut mir leid, mein Handy ist aus!',
+    risky_chunk_hint_fr: 'Dire que votre téléphone est éteint',
+    suspicion_delta: 0,
+    scene_status: 'ongoing',
+    scar_detected: {
+      triggered: false,
+      player_attempt: '',
+      native_upgrade_de: '',
+      context_fr: '',
+    },
+  },
+  victoryHeadline: 'CONTRÔLE VALIDÉ — WAGON 4',
+  victorySubheadline:
+    'Herr Brandt hoche la tête, valide votre trajet vers Munich et poursuit sa ronde.',
+  defeatTimeoutHeadline: '00:07 — ARRÊT D’URGENCE',
+  defeatTimeoutSubheadline:
+    'Sans billet vérifié à temps, Herr Brandt dresse une amende et vous fait descendre au prochain arrêt.',
+  defeatNpcHeadline: 'CONTRÔLE ÉCHOUÉ — AMENDE DB',
+  defeatNpcSubheadline:
+    'La méfiance de Herr Brandt a explosé. Il appelle la sécurité ferroviaire du train.',
+  survivalChunkDe: 'Entschuldigung, ich habe keinen Akku!',
+  survivalChunkFr: "Expliquer vite que vous n'avez plus de batterie",
+}
+
 export const SCENE_2B_CONFIG: SceneConfig = {
   id: 'scene_2b_hotel',
+  shortLabel: 'Hôtel 2B',
   timeCode: '00:15',
   title: 'HÔTEL FRIEDRICHSTRASSE',
   location: 'MITTE · RÉCEPTION DE NUIT',
@@ -219,7 +316,9 @@ export const SCENE_2B_CONFIG: SceneConfig = {
 }
 
 export function getSceneConfig(sceneId: SceneId): SceneConfig {
-  return sceneId === 'scene_2b_hotel' ? SCENE_2B_CONFIG : SCENE_1_CONFIG
+  if (sceneId === 'scene_2a_ice') return SCENE_2A_CONFIG
+  if (sceneId === 'scene_2b_hotel') return SCENE_2B_CONFIG
+  return SCENE_1_CONFIG
 }
 
 export function pickOpeningTurn(sceneId: SceneId = 'scene_1_gleis_7'): LLMTurnResponse {

@@ -12,7 +12,7 @@
  *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
  */
 
-export type VoicePersona = 'male' | 'female'
+export type VoicePersona = 'male' | 'male_conductor' | 'female'
 
 export interface SpeakOptions {
   lang?: string
@@ -150,11 +150,15 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     if (germanVoices.length === 0) return null
 
-    if (persona === 'male') {
-      const maleVoice = germanVoices.find((v) =>
+    if (persona === 'male' || persona === 'male_conductor') {
+      const maleVoices = germanVoices.filter((v) =>
         MALE_GERMAN_VOICE_PATTERN.test(`${v.name} ${v.voiceURI}`),
       )
-      if (maleVoice) return maleVoice
+      if (maleVoices.length > 0) {
+        return persona === 'male_conductor' && maleVoices.length > 1
+          ? maleVoices[1] ?? maleVoices[0]
+          : maleVoices[0]
+      }
     } else {
       const femaleVoice = germanVoices.find((v) =>
         FEMALE_GERMAN_VOICE_PATTERN.test(`${v.name} ${v.voiceURI}`),
@@ -210,8 +214,9 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const lang = options.lang ?? 'de-DE'
     const rate = options.rate ?? 0.9
-    // Lower pitch (0.80) for Herr Weber masculine voice; natural 1.0 for Frau Vogel
-    const pitch = options.pitch ?? (persona === 'male' ? 0.8 : 1.0)
+    // Lower pitch (0.80) for Herr Weber, crisp 0.88 for Herr Brandt, natural 1.0 for Frau Vogel
+    const pitch =
+      options.pitch ?? (persona === 'male' ? 0.8 : persona === 'male_conductor' ? 0.88 : 1.0)
 
     const utterance = new SpeechSynthesisUtterance(cleanText)
     utterance.lang = lang
@@ -271,6 +276,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'
 const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
   male: 'pNInz6obpgDQGcFmaJgB', // Deep masculine voice for Herr Weber
+  male_conductor: 'ErXwobaYiN019PkySvjV', // Crisp distinct masculine voice for Herr Brandt
   female: 'EXAVITQu4vr4xnSDxMaL', // Strict feminine voice for Frau Vogel
 }
 
@@ -988,7 +994,8 @@ export const audioService = {
       lang: 'de-DE',
       rate: 0.9,
       voicePersona: persona,
-      pitch: options.pitch ?? (persona === 'male' ? 0.8 : 1.0),
+      pitch:
+        options.pitch ?? (persona === 'male' ? 0.8 : persona === 'male_conductor' ? 0.88 : 1.0),
       ...options,
     }
 

@@ -3,6 +3,7 @@ import { AmbientHalo } from './components/AmbientHalo'
 import { ApiKeyModal } from './components/ApiKeyModal'
 import { AreneScreen } from './components/AreneScreen'
 import { AutopsieScreen } from './components/AutopsieScreen'
+import { CicatricesModal } from './components/CicatricesModal'
 import { PlanqueScreen } from './components/PlanqueScreen'
 import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
 import { audioService, type VoicePersona } from './services/audioService'
@@ -12,6 +13,7 @@ import {
   getStoredElevenLabsKey,
   getStoredPlayMode,
   getStoredScars,
+  removeStoredScar,
   saveRunScars,
   setStoredApiKey,
   setStoredElevenLabsKey,
@@ -43,8 +45,9 @@ export default function App() {
     audioService.setElevenLabsApiKey(elevenLabsKey)
   }, [elevenLabsKey])
 
-  // API Key modal state
+  // API Key & Carnet de Cicatrices modal state
   const [isApiModalOpen, setIsApiModalOpen] = useState(false)
+  const [isCicatricesModalOpen, setIsCicatricesModalOpen] = useState(false)
   const [apiModalPrompt, setApiModalPrompt] = useState<string | null>(null)
   const [pendingArenaEntry, setPendingArenaEntry] = useState(false)
 
@@ -443,6 +446,10 @@ export default function App() {
     openPlanqueForScene(activeSceneId)
   }, [activeSceneId, openPlanqueForScene])
 
+  const handleBranchToScene2A = useCallback(() => {
+    openPlanqueForScene('scene_2a_ice')
+  }, [openPlanqueForScene])
+
   const handleBranchToScene2B = useCallback(() => {
     openPlanqueForScene('scene_2b_hotel')
   }, [openPlanqueForScene])
@@ -451,7 +458,12 @@ export default function App() {
     openPlanqueForScene('scene_1_gleis_7')
   }, [openPlanqueForScene])
 
-  // Latest scars from Scene 1 to display when preparing Scene 2B
+  const handleMarkScarMastered = useCallback((scarId: string) => {
+    const updated = removeStoredScar(scarId)
+    setStoredScars(updated)
+  }, [])
+
+  // Latest scars from Scene 1 to display when preparing Scene 2A / 2B
   const reinjectedScars = useMemo(() => {
     const scene1Scars = storedScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
     return (scene1Scars.length > 0 ? scene1Scars : storedScars).slice(0, 2)
@@ -462,7 +474,9 @@ export default function App() {
     screen === 'planque'
       ? activeSceneId === 'scene_2b_hotel'
         ? 45
-        : 25
+        : activeSceneId === 'scene_2a_ice'
+          ? 32
+          : 25
       : screen === 'autopsie'
         ? outcome === 'victory'
           ? 18
@@ -488,6 +502,7 @@ export default function App() {
               setApiModalPrompt(null)
               setIsApiModalOpen(true)
             }}
+            onOpenCicatrices={() => setIsCicatricesModalOpen(true)}
             onEnterArena={handleEnterArenaRequest}
             onSelectScene={openPlanqueForScene}
           />
@@ -534,6 +549,7 @@ export default function App() {
             criticalScars={runScars.slice(0, 2)}
             totalStoredScars={storedScars.length}
             onRewind={handleRewindToPlanque}
+            onBranchToScene2A={handleBranchToScene2A}
             onBranchToScene2B={handleBranchToScene2B}
             onReturnToScene1={handleReturnToScene1}
           />
@@ -550,6 +566,13 @@ export default function App() {
             setApiModalPrompt(null)
             setPendingArenaEntry(false)
           }}
+        />
+
+        <CicatricesModal
+          isOpen={isCicatricesModalOpen}
+          scars={storedScars}
+          onMarkMastered={handleMarkScarMastered}
+          onClose={() => setIsCicatricesModalOpen(false)}
         />
       </div>
     </div>

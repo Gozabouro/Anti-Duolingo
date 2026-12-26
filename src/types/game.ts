@@ -2,7 +2,7 @@ export type ScreenId = 'planque' | 'arene' | 'autopsie'
 
 export type PlayMode = 'stealth' | 'vocal'
 
-export type SceneId = 'scene_1_gleis_7' | 'scene_2b_hotel'
+export type SceneId = 'scene_1_gleis_7' | 'scene_2a_ice' | 'scene_2b_hotel'
 
 export type SceneStatus = 'ongoing' | 'victory' | 'defeat'
 

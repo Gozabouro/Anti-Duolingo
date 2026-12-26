@@ -1,4 +1,4 @@
-import { ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
+import { ArrowRight, BookOpen, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
 import { useState } from 'react'
 import type { SceneConfig } from '../data/scenarios'
 import { audioService } from '../services/audioService'
@@ -12,9 +12,16 @@ interface PlanqueScreenProps {
   reinjectedScars: StoredScar[]
   onChangePlayMode: (mode: PlayMode) => void
   onOpenApiModal: () => void
+  onOpenCicatrices: () => void
   onEnterArena: () => void
   onSelectScene: (sceneId: SceneId) => void
 }
+
+const SCENE_TABS: Array<{ id: SceneId; label: string }> = [
+  { id: 'scene_1_gleis_7', label: 'Gleis 7' },
+  { id: 'scene_2a_ice', label: 'ICE 2A' },
+  { id: 'scene_2b_hotel', label: 'Hôtel 2B' },
+]
 
 export function PlanqueScreen({
   sceneConfig,
@@ -24,12 +31,13 @@ export function PlanqueScreen({
   reinjectedScars,
   onChangePlayMode,
   onOpenApiModal,
+  onOpenCicatrices,
   onEnterArena,
   onSelectScene,
 }: PlanqueScreenProps) {
   const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
   const isVoiceSupported = audioService.isPushToTalkSupported()
-  const isScene2B = sceneConfig.id === 'scene_2b_hotel'
+  const isBranchScene = sceneConfig.id === 'scene_2a_ice' || sceneConfig.id === 'scene_2b_hotel'
 
   const handlePlayChunk = (chunkId: string, chunkDe: string) => {
     setSpeakingChunkId(chunkId)
@@ -63,92 +71,98 @@ export function PlanqueScreen({
         <img
           src={sceneConfig.visuals.backgroundUrl}
           alt=""
-          className="h-full w-full object-cover object-center opacity-45"
+          className={`h-full w-full object-cover object-center opacity-45 ${
+            sceneConfig.visuals.visualFilterClass ?? ''
+          }`}
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0F]/85 via-[#0A0A0F]/72 to-[#0A0A0F]/96" />
       </div>
 
-      {/* Top Header: Discreet Scene Switcher (GLEIS 7 / HÔTEL 2B) + API Key Trigger */}
+      {/* Top Header: Quick Scene Switcher (GLEIS 7 | ICE 2A | HÔTEL 2B) + API Key Trigger */}
       <header className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
-              {sceneConfig.timeCode}
-            </span>
-            <span className="text-slate-600">/</span>
-            <span className="truncate font-mono text-[11px] tracking-[0.16em] text-slate-400 uppercase">
-              {sceneConfig.location}
-            </span>
+          <div
+            role="group"
+            aria-label="Choisir la scène"
+            className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5 font-mono text-[10px]"
+          >
+            {SCENE_TABS.map((tab) => {
+              const isActive = sceneConfig.id === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  id={`btn-select-${tab.id}`}
+                  type="button"
+                  onClick={() => handleSceneSwitch(tab.id)}
+                  aria-pressed={isActive}
+                  className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
+                    isActive
+                      ? 'bg-white/15 font-semibold text-slate-100'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div
-              role="group"
-              aria-label="Choisir la scène"
-              className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 font-mono text-[10px]"
-            >
-              <button
-                id="btn-select-scene-1"
-                type="button"
-                onClick={() => handleSceneSwitch('scene_1_gleis_7')}
-                aria-pressed={!isScene2B}
-                className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
-                  !isScene2B
-                    ? 'bg-white/14 font-semibold text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Gleis 7
-              </button>
-              <button
-                id="btn-select-scene-2b"
-                type="button"
-                onClick={() => handleSceneSwitch('scene_2b_hotel')}
-                aria-pressed={isScene2B}
-                className={`rounded-md px-2 py-1 tracking-wider uppercase transition-colors ${
-                  isScene2B
-                    ? 'bg-white/14 font-semibold text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Hôtel 2B
-              </button>
-            </div>
+          <button
+            id="btn-open-api-modal"
+            type="button"
+            onClick={onOpenApiModal}
+            aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
+            title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
+            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span
+              className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
+                hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
+              }`}
+            />
+          </button>
+        </div>
 
-            <button
-              id="btn-open-api-modal"
-              type="button"
-              onClick={onOpenApiModal}
-              aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
-              title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
-              className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span
-                className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
-                  hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
-                }`}
-              />
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
+            {sceneConfig.timeCode}
+          </span>
+          <span className="text-slate-600">/</span>
+          <span className="truncate font-mono text-[10.5px] tracking-[0.16em] text-slate-400 uppercase">
+            {sceneConfig.location}
+          </span>
         </div>
       </header>
 
       {/* Scrollable Center: Narrative Brief + Optional Reinjected Scars + 5 Munitions Cards */}
       <div className="noir-scroll my-2 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         <section aria-labelledby="planque-scene-heading">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <h1
               id="planque-scene-heading"
               className="text-lg font-bold tracking-tight text-slate-50"
             >
               {sceneConfig.title}
             </h1>
-            {savedScarsCount > 0 && (
-              <span className="shrink-0 font-mono text-[10px] tracking-wider text-slate-500 uppercase">
+
+            {/* Clickable Carnet de Cicatrices badge */}
+            <button
+              id="btn-open-cicatrices"
+              type="button"
+              onClick={onOpenCicatrices}
+              aria-label="Ouvrir le Carnet de Cicatrices"
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wider uppercase transition-colors ${
+                savedScarsCount > 0
+                  ? 'border-amber-400/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200'
+              }`}
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>
                 {savedScarsCount} {savedScarsCount > 1 ? 'cicatrices' : 'cicatrice'}
               </span>
-            )}
+            </button>
           </div>
 
           {/* 3-line max narrative brief */}
@@ -156,8 +170,8 @@ export function PlanqueScreen({
             {sceneConfig.briefLines.join(' ')}
           </p>
 
-          {/* Subtle roguelike indicator when Scene 1 Scars are reinjected into Scene 2B */}
-          {isScene2B && reinjectedScars.length > 0 && (
+          {/* Subtle roguelike indicator when Scene 1 Scars are reinjected into Scene 2A / 2B */}
+          {isBranchScene && reinjectedScars.length > 0 && (
             <div className="mt-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.07] px-2.5 py-1.5">
               <span className="font-mono text-[9.5px] font-semibold tracking-wider text-amber-300 uppercase">
                 Cicatrices réinjectées · Scène 1

@@ -10,6 +10,7 @@ interface AutopsieScreenProps {
   criticalScars: StoredScar[]
   totalStoredScars: number
   onRewind: () => void
+  onBranchToScene2A: () => void
   onBranchToScene2B: () => void
   onReturnToScene1: () => void
 }
@@ -22,6 +23,7 @@ export function AutopsieScreen({
   criticalScars,
   totalStoredScars,
   onRewind,
+  onBranchToScene2A,
   onBranchToScene2B,
   onReturnToScene1,
 }: AutopsieScreenProps) {
@@ -169,6 +171,16 @@ export function AutopsieScreen({
         {!isVictory && isScene1 ? (
           <>
             <button
+              id="btn-branch-scene2b"
+              type="button"
+              onClick={onBranchToScene2B}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+            >
+              <span>ASSUMER LA GALÈRE : HÔTEL (SCÈNE 2B)</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+
+            <button
               id="btn-rewind-scene"
               type="button"
               onClick={onRewind}
@@ -177,26 +189,16 @@ export function AutopsieScreen({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>REMBOBINER</span>
             </button>
-
-            <button
-              id="btn-branch-scene2b"
-              type="button"
-              onClick={onBranchToScene2B}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
-            >
-              <span>ASSUMER LA GALÈRE (SCÈNE 2B)</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
           </>
         ) : isScene1 ? (
           <>
             <button
-              id="btn-continue-scene2b"
+              id="btn-branch-scene2a"
               type="button"
-              onClick={onBranchToScene2B}
+              onClick={onBranchToScene2A}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
             >
-              <span>CONTINUER : HÔTEL FRIEDRICHSTRASSE (2B)</span>
+              <span>MONTER DANS L’ICE 942 (SCÈNE 2A)</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
 
@@ -213,13 +215,13 @@ export function AutopsieScreen({
         ) : (
           <>
             <button
-              id="btn-rewind-scene2b"
+              id="btn-rewind-branch"
               type="button"
               onClick={onRewind}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>REJOUER HÔTEL FRIEDRICHSTRASSE</span>
+              <span>REJOUER {sceneConfig.shortLabel}</span>
             </button>
 
             <button

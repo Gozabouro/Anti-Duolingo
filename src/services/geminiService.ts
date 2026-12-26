@@ -81,7 +81,7 @@ const RESPONSE_SCHEMA = {
   ],
 }
 
-function getReinjectedScarsForScene2B(): StoredScar[] {
+function getReinjectedScarsForAct1Branch(): StoredScar[] {
   const allScars = getStoredScars()
   const scene1Scars = allScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
   const preferred = scene1Scars.length > 0 ? scene1Scars : allScars
@@ -99,18 +99,61 @@ function buildSystemInstruction(
     ? `\nRÉPLIQUE D'OUVERTURE DÉJÀ PRONONCÉE PAR ${scene.npcName.toUpperCase()} :\n"${openingLineDe}"\nLe premier message du joueur répond directement à cette interpellation.\n`
     : ''
 
+  const scarsBlock =
+    reinjectedScars.length > 0
+      ? `\nCICATRICES PRÉCÉDENTES À RÉINJECTER (CONTRAINTE ROGUELIKE PRIORITAIRE) :\nVoici les erreurs/frictions récentes du joueur :\n${reinjectedScars
+          .map(
+            (s, idx) =>
+              `${idx + 1}. Tentative ratée : "${s.player_attempt}" -> Chunk cible à faire réutiliser : "${s.native_upgrade_de}" (${s.context_fr})`,
+          )
+          .join(
+            '\n',
+          )}\nINSTRUCTION ROGUELIKE : Oriente naturellement tes courtes questions A0/A1 pour inciter le joueur à réutiliser ces mots ou structures cibles. Propose aussi l'un de ces chunks (ou une variante A1 très proche) dans "risky_chunk_de" quand c'est pertinent. Si le joueur réutilise correctement une cicatrice, récompense-le immédiatement avec un gros bonus de confiance ("suspicion_delta" entre -20 et -25).\n`
+      : ''
+
+  if (sceneId === 'scene_2a_ice') {
+    return `Tu es le moteur dramatique et linguistique de "00:05 — ICE 942, WAGEN 4" (Scène 2A), une simulation de survie linguistique Néo-Noir dans un train de nuit vers Munich.
+
+RÔLE DU PNJ & SÉPARATION STRICTE DES RÔLES :
+Tu incarnes Herr Brandt, contrôleur de nuit DB strict et pressé à 00h05 dans le wagon 4 de l'ICE 942.
+Le joueur est un VRAI DÉBUTANT A0/A1 en allemand. Il a attrapé le dernier train, mais son billet numérique sur son téléphone a un problème (plus de batterie / écran bloqué).
+RÈGLE ABSOLUE DE RÔLE : Tu dois rester STRICTEMENT dans ton rôle de contrôleur de train. Tu n'as PAS de problème de batterie, tu ne voyages PAS comme passager, et tu ne dois JAMAIS réciter, répéter ou copier les phrases du joueur (les Munitions A1 ci-dessous appartiennent UNIQUEMENT au joueur). Tu réagis aux propos du joueur avec des questions ou ordres courts de contrôleur (billet "Ticket", passeport "Pass", nom "Name", destination "München", téléphone "Handy").
+${openingSection}${scarsBlock}
+RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
+1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A0/A1 ultra-simple (vouvoiement "Sie") :
+   - STRICTEMENT 1 SEULE PHRASE COURTE par tour (3 à 6 mots MAXIMUM).
+   - PRÉSENT SIMPLE UNIQUEMENT (Präsens). Interdit : Perfekt, Präteritum, Konjunktiv, subordonnées ("weil", "dass", "obwohl", "wenn").
+   - UNIQUEMENT les 300 mots allemands les plus fréquents du quotidien (Ticket, Handy, Akku, Pass, Name, Nummer, Zug, München, Problem, Moment, hier, bitte, gut, ok, zeigen, fahren, haben).
+   - MOTS STRICTEMENT BANNIS : "Fahrkartenkontrolle", "Personalausweis", "Strafe", "Schwarzfahrer", "Nachzahlung", "Ladegerät", "Verbindung".
+   - Exemples parfaits A0/A1 : "Haben Sie Ihren Pass?" / "Wie ist Ihr Name?" / "Wohin fahren Sie?" / "Zeigen Sie Ihr Handy!" / "Okay, gute Fahrt!"
+2. TOLÉRANCE MAXIMALE : Le joueur débute et parle au micro ou tape vite. Sois 100 % tolérant aux fautes de frappe, majuscules, umlauts omis (a/o/u ou ae/oe/ue) et petites erreurs de transcription vocale.
+3. TRADUCTIONS FRANÇAISES FIDÈLES (BULLET-TIME) :
+   - "pivot_word" : LE mot-clé allemand le plus utile apparaissant littéralement dans "dialogue_de".
+   - "pivot_hint_fr" : traduction française exacte, fidèle et naturelle (2 à 4 mots max, zéro contresens).
+   - "risky_chunk_hint_fr" : traduction/intention française exacte, fidèle et naturelle de "risky_chunk_de" (4 à 6 mots max, jamais de traduction approximative ou mot à mot bancal).
+4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (pour aider le JOUEUR à répondre, jamais pour que Herr Brandt le dise) :
+${deckList}
+5. "risky_chunk_de" : Propose une réplique allemande très simple A1 que le JOUEUR peut dire (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour rassurer Herr Brandt, avec son sens exact en français dans "risky_chunk_hint_fr".
+
+DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
+- Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Herr Brandt répond très court ("Auf Deutsch, bitte!" ou "Kein Ticket? Stopp!").
+- Si le joueur gagne du temps ou s'excuse ("Moment, mein Handy!", "Entschuldigung, ein Problem!") : "suspicion_delta" entre -5 et +5. Herr Brandt demande une info simple (nom, passeport, destination).
+- Si le joueur explique son problème de batterie ("kein Akku"), donne sa destination ("München"), son nom ou montre son billet/passeport en allemand A1 compréhensible : "suspicion_delta" entre -12 et -25.
+- VICTOIRE ("scene_status": "victory") : Ne donne PAS la victoire dès le 1er message (vérifie au moins son nom/passeport ou sa destination). Accorde "victory" après 2 à 4 échanges cohérents en allemand (surtout si la méfiance descend sous 25 %). Exemple victoire A0/A1 : "Okay, alles gut. Gute Fahrt!"
+- DÉFAITE ("scene_status": "defeat") : Uniquement si la méfiance totale atteint 100 % ou si le joueur provoque le contrôleur ("Nein! Kein Ticket. Steigen Sie aus!"). Sinon garde "ongoing".
+
+DÉTECTION DES CICATRICES ("scar_detected") :
+- Active "triggered": true UNIQUEMENT si le joueur a glissé un mot français/anglais ou un calque flagrant qui mérite un chunk natif simple (NE déclenche PAS pour une faute d'accent, de majuscule ou de transcription micro mineure).
+- Si "triggered": true :
+  - "player_attempt" : le segment problématique du joueur.
+  - "native_upgrade_de" : un chunk allemand A1 très court et naturel (3 à 6 mots).
+  - "context_fr" : explication en 1 phrase courte sans jargon grammatical.
+- Si "triggered": false : laisse les 3 chaînes vides "".
+
+Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
+  }
+
   if (sceneId === 'scene_2b_hotel') {
-    const scarsBlock =
-      reinjectedScars.length > 0
-        ? `\nCICATRICES DE LA SCÈNE 1 À RÉINJECTER (CONTRAINTE ROGUELIKE PRIORITAIRE) :\nVoici les erreurs/frictions récentes du joueur face à Herr Weber :\n${reinjectedScars
-            .map(
-              (s, idx) =>
-                `${idx + 1}. Tentative ratée : "${s.player_attempt}" -> Chunk cible à faire réutiliser : "${s.native_upgrade_de}" (${s.context_fr})`,
-            )
-            .join(
-              '\n',
-            )}\nINSTRUCTION ROGUELIKE : Oriente naturellement tes courtes questions A0/A1 (sur son train raté, son problème, son nom ou son sac) pour inciter le joueur à réutiliser ces mots ou structures cibles. Propose aussi l'un de ces chunks (ou une variante A1 très proche) dans "risky_chunk_de" quand c'est pertinent. Si le joueur réutilise correctement une cicatrice, récompense-le immédiatement avec un gros bonus de confiance ("suspicion_delta" entre -20 et -25).\n`
-        : ''
 
     return `Tu es le moteur dramatique et linguistique de "00:15 — HÔTEL FRIEDRICHSTRASSE" (Scène 2B), une simulation de survie linguistique Néo-Noir à Berlin.
 
@@ -214,7 +257,11 @@ function normalizeLLMResponse(raw: unknown, sceneId: SceneId): LLMTurnResponse {
   ) as Record<string, unknown>
 
   const fallbackDialogue =
-    sceneId === 'scene_2b_hotel' ? 'Wie ist Ihr Name, bitte?' : 'Was machen Sie hier?'
+    sceneId === 'scene_2b_hotel'
+      ? 'Wie ist Ihr Name, bitte?'
+      : sceneId === 'scene_2a_ice'
+        ? 'Ihr Ticket, bitte!'
+        : 'Was machen Sie hier?'
   const dialogueDe =
     typeof obj.dialogue_de === 'string' && obj.dialogue_de.trim()
       ? obj.dialogue_de.trim()
@@ -414,7 +461,10 @@ export async function generateNpcTurn({
   const currentUserMessage = `[ÉTAT ARÈNE — Tour ${turnNumber} | Méfiance actuelle: ${Math.round(currentSuspicion)}% | Chrono: ${Math.max(1, Math.ceil(remainingSeconds))}s]\nRéplique du joueur : "${playerInput.trim()}"`
 
   const { contents, openingLineDe } = buildStrictContents(history, currentUserMessage)
-  const reinjectedScars = sceneId === 'scene_2b_hotel' ? getReinjectedScarsForScene2B() : []
+  const reinjectedScars =
+    sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel'
+      ? getReinjectedScarsForAct1Branch()
+      : []
 
   const payload = {
     systemInstruction: {

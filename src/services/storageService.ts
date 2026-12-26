@@ -106,3 +106,14 @@ export function saveRunScars(newScars: StoredScar[]): StoredScar[] {
     return newScars
   }
 }
+
+export function removeStoredScar(scarId: string): StoredScar[] {
+  try {
+    const existing = getStoredScars()
+    const filtered = existing.filter((scar) => scar.id !== scarId)
+    localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(filtered))
+    return filtered
+  } catch {
+    return []
+  }
+}
