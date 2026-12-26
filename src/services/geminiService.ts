@@ -1,5 +1,12 @@
-import { SCENE_1_MUNITIONS } from '../data/scenarios'
-import type { DialogueTurnRecord, LLMTurnResponse, SceneStatus } from '../types/game'
+import { getSceneConfig } from '../data/scenarios'
+import { getStoredScars } from './storageService'
+import type {
+  DialogueTurnRecord,
+  LLMTurnResponse,
+  SceneId,
+  SceneStatus,
+  StoredScar,
+} from '../types/game'
 
 const GEMINI_MODEL = 'gemini-3.5-flash-lite'
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
@@ -74,11 +81,73 @@ const RESPONSE_SCHEMA = {
   ],
 }
 
-function buildSystemInstruction(openingLineDe?: string): string {
-  const deckList = SCENE_1_MUNITIONS.map((m) => `- "${m.chunkDe}" (${m.tacticalTagFr})`).join('\n')
+function getReinjectedScarsForScene2B(): StoredScar[] {
+  const allScars = getStoredScars()
+  const scene1Scars = allScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
+  const preferred = scene1Scars.length > 0 ? scene1Scars : allScars
+  return preferred.slice(0, 2)
+}
+
+function buildSystemInstruction(
+  sceneId: SceneId,
+  openingLineDe?: string,
+  reinjectedScars: StoredScar[] = [],
+): string {
+  const scene = getSceneConfig(sceneId)
+  const deckList = scene.munitions.map((m) => `- "${m.chunkDe}" (${m.tacticalTagFr})`).join('\n')
   const openingSection = openingLineDe
-    ? `\nRÉPLIQUE D'OUVERTURE DÉJÀ PRONONCÉE PAR HERR WEBER :\n"${openingLineDe}"\nLe premier message du joueur répond directement à cette interpellation.\n`
+    ? `\nRÉPLIQUE D'OUVERTURE DÉJÀ PRONONCÉE PAR ${scene.npcName.toUpperCase()} :\n"${openingLineDe}"\nLe premier message du joueur répond directement à cette interpellation.\n`
     : ''
+
+  if (sceneId === 'scene_2b_hotel') {
+    const scarsBlock =
+      reinjectedScars.length > 0
+        ? `\nCICATRICES DE LA SCÈNE 1 À RÉINJECTER (CONTRAINTE ROGUELIKE PRIORITAIRE) :\nVoici les erreurs/frictions récentes du joueur face à Herr Weber :\n${reinjectedScars
+            .map(
+              (s, idx) =>
+                `${idx + 1}. Tentative ratée : "${s.player_attempt}" -> Chunk cible à faire réutiliser : "${s.native_upgrade_de}" (${s.context_fr})`,
+            )
+            .join(
+              '\n',
+            )}\nINSTRUCTION ROGUELIKE : Oriente naturellement tes courtes questions A0/A1 (sur son train raté, son problème, son nom ou son sac) pour inciter le joueur à réutiliser ces mots ou structures cibles. Propose aussi l'un de ces chunks (ou une variante A1 très proche) dans "risky_chunk_de" quand c'est pertinent. Si le joueur réutilise correctement une cicatrice, récompense-le immédiatement avec un gros bonus de confiance ("suspicion_delta" entre -20 et -25).\n`
+        : ''
+
+    return `Tu es le moteur dramatique et linguistique de "00:15 — HÔTEL FRIEDRICHSTRASSE" (Scène 2B), une simulation de survie linguistique Néo-Noir à Berlin.
+
+RÔLE DU PNJ :
+Tu incarnes Frau Vogel, réceptionniste de nuit fatiguée et stricte à 00h15 à l'Hôtel Friedrichstraße.
+Le joueur est un VRAI DÉBUTANT A0/A1 en allemand. Il a raté son dernier train à la gare et cherche une chambre pour la nuit sans réservation claire. Tu veux fermer la réception et tu exiges son nom ("Name"), une pièce d'identité ("Pass" / "Karte") ou une preuve de réservation ("Nummer" / "Ticket").
+${openingSection}${scarsBlock}
+RÈGLES LINGUISTIQUES STRICTES (VRAI NIVEAU A0/A1 DÉBUTANT) :
+1. "dialogue_de" : Parle EXCLUSIVEMENT en allemand niveau A0/A1 ultra-simple (vouvoiement "Sie") :
+   - STRICTEMENT 1 SEULE PHRASE COURTE par tour (3 à 6 mots MAXIMUM).
+   - PRÉSENT SIMPLE UNIQUEMENT (Präsens). Interdit : Perfekt, Präteritum, Konjunktiv, subordonnées ("weil", "dass", "obwohl", "wenn").
+   - UNIQUEMENT les 300 mots allemands les plus fréquents du quotidien (Zimmer, Name, Pass, Karte, Nummer, Zug, Nacht, hier, zu, bitte, gut, ok, Moment, Problem, langsam, haben, brauchen, zeigen, zahlen).
+   - MOTS STRICTEMENT BANNIS : "Bereich", "gesperrt", "Umschlag", "Schließfach", "Gepäck", "Reservierungsbestätigung", "Personalausweis", "Unterkunft".
+   - Exemples parfaits A0/A1 : "Wie ist Ihr Name?" / "Haben Sie einen Pass?" / "Für eine Nacht?" / "Haben Sie eine Karte?" / "Okay, hier ist Ihr Zimmer!"
+2. TOLÉRANCE MAXIMALE : Le joueur débute et parle au micro ou tape vite. Sois 100 % tolérant aux fautes de frappe, majuscules, umlauts omis (a/o/u ou ae/oe/ue) et petites erreurs de transcription vocale.
+3. "pivot_word" : Choisis LE mot-clé allemand le plus utile qui apparaît littéralement dans "dialogue_de". "pivot_hint_fr" donne sa traduction ultra-courte en français (2 à 4 mots max).
+4. "safe_chunk_de" : Choisis OBLIGATOIREMENT l'un de ces 5 chunks A1 du joueur (le plus pertinent pour répondre à ta nouvelle réplique) :
+${deckList}
+5. "risky_chunk_de" : Propose une réplique allemande très simple A1 (4 à 7 mots, présent simple, parmi les 300 mots les plus fréquents) pour convaincre Frau Vogel, et résume son intention en français (4 à 6 mots) dans "risky_chunk_hint_fr".
+
+DYNAMIQUE DE MÉFIANCE ("suspicion_delta" entier entre -25 et +35) & STATUT ("scene_status" : uniquement "ongoing", "victory" ou "defeat") :
+- Si le joueur parle en français/anglais, insulte ou répond hors-sujet : "suspicion_delta" entre +15 et +35. Frau Vogel répond très court ("Auf Deutsch, bitte!" ou "Nein, wir schließen!").
+- Si le joueur salue ou demande de ralentir ("Guten Abend, bitte!", "Langsam, bitte!") : "suspicion_delta" entre -5 et +5. Frau Vogel pose une question encore plus simple.
+- Si le joueur explique son train raté, demande une chambre, donne son nom ou montre sa carte/son passeport en allemand A1 compréhensible : "suspicion_delta" entre -12 et -25.
+- VICTOIRE ("scene_status": "victory") : Ne donne PAS la victoire dès le 1er message (demande au moins son nom ou sa carte/passeport). Accorde "victory" après 2 à 4 échanges cohérents en allemand (surtout si la méfiance descend sous 25 %). Exemple victoire A0/A1 : "Okay, Zimmer 204. Gute Nacht!"
+- DÉFAITE ("scene_status": "defeat") : Uniquement si la méfiance totale atteint 100 % ou si le joueur devient impoli ("Nein! Wir sind zu. Tschüss!"). Sinon garde "ongoing".
+
+DÉTECTION DES CICATRICES ("scar_detected") :
+- Active "triggered": true UNIQUEMENT si le joueur a glissé un mot français/anglais ou un calque flagrant qui mérite un chunk natif simple (NE déclenche PAS pour une faute d'accent, de majuscule ou de transcription micro mineure).
+- Si "triggered": true :
+  - "player_attempt" : le segment problématique du joueur.
+  - "native_upgrade_de" : un chunk allemand A1 très court et naturel (3 à 6 mots).
+  - "context_fr" : explication en 1 phrase courte sans jargon grammatical.
+- Si "triggered": false : laisse les 3 chaînes vides "".
+
+Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
+  }
 
   return `Tu es le moteur dramatique et linguistique de "23:42 — GLEIS 7", une simulation de survie linguistique Néo-Noir à Berlin Hauptbahnhof.
 
@@ -129,18 +198,21 @@ function sanitizeStatus(value: unknown): SceneStatus {
   return 'ongoing'
 }
 
-function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
+function normalizeLLMResponse(raw: unknown, sceneId: SceneId): LLMTurnResponse {
+  const scene = getSceneConfig(sceneId)
   const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const scarRaw = (
     typeof obj.scar_detected === 'object' && obj.scar_detected !== null ? obj.scar_detected : {}
   ) as Record<string, unknown>
 
+  const fallbackDialogue =
+    sceneId === 'scene_2b_hotel' ? 'Wie ist Ihr Name, bitte?' : 'Was machen Sie hier?'
   const dialogueDe =
     typeof obj.dialogue_de === 'string' && obj.dialogue_de.trim()
       ? obj.dialogue_de.trim()
-      : 'Was machen Sie hier?'
+      : fallbackDialogue
 
-  const fallbackSafe = SCENE_1_MUNITIONS[2]?.chunkDe ?? 'Ich suche meine Tasche.'
+  const fallbackSafe = scene.munitions[1]?.chunkDe ?? scene.openingTurn.safe_chunk_de
 
   const triggered = Boolean(scarRaw.triggered)
   const nativeUpgrade =
@@ -157,11 +229,11 @@ function normalizeLLMResponse(raw: unknown): LLMTurnResponse {
     risky_chunk_de:
       typeof obj.risky_chunk_de === 'string' && obj.risky_chunk_de.trim()
         ? obj.risky_chunk_de.trim()
-        : 'Bitte, mein Zug fährt jetzt!',
+        : scene.survivalChunkDe,
     risky_chunk_hint_fr:
       typeof obj.risky_chunk_hint_fr === 'string' && obj.risky_chunk_hint_fr.trim()
         ? obj.risky_chunk_hint_fr.trim()
-        : 'Dire que votre train part maintenant',
+        : scene.survivalChunkFr,
     suspicion_delta: clampSuspicionDelta(obj.suspicion_delta),
     scene_status: sanitizeStatus(obj.scene_status),
     scar_detected: {
@@ -179,11 +251,6 @@ interface GeminiContentMessage {
   parts: Array<{ text: string }>
 }
 
-/**
- * Ensures Gemini REST `contents` strictly starts with role "user",
- * alternates "user" / "model" with no empty text parts, and extracts any
- * pre-loaded opening "model" line so it can be injected into systemInstruction.
- */
 function buildStrictContents(
   history: DialogueTurnRecord[],
   currentUserMessage: string,
@@ -191,7 +258,6 @@ function buildStrictContents(
   let openingLineDe: string | undefined
   let startIndex = 0
 
-  // Capture leading pre-loaded Herr Weber opening turn(s) instead of starting contents with "model"
   while (startIndex < history.length && history[startIndex]?.role === 'model') {
     const line = history[startIndex]?.text.trim()
     if (line) {
@@ -208,12 +274,10 @@ function buildStrictContents(
 
     const last = contents[contents.length - 1]
     if (last && last.role === role) {
-      // Merge consecutive same-role turns to preserve strict user/model alternation
       last.parts[0] = { text: `${last.parts[0]?.text ?? ''}\n${text}` }
       return
     }
 
-    // Never allow a model turn before the first user turn
     if (contents.length === 0 && role !== 'user') {
       return
     }
@@ -280,6 +344,7 @@ function formatGoogleError(status: number, rawBody: string): {
 
 export interface SendTurnParams {
   apiKey: string
+  sceneId: SceneId
   history: DialogueTurnRecord[]
   playerInput: string
   currentSuspicion: number
@@ -324,8 +389,9 @@ async function callGeminiEndpoint(
   }
 }
 
-export async function generateHerrWeberTurn({
+export async function generateNpcTurn({
   apiKey,
+  sceneId,
   history,
   playerInput,
   currentSuspicion,
@@ -340,10 +406,11 @@ export async function generateHerrWeberTurn({
   const currentUserMessage = `[ÉTAT ARÈNE — Tour ${turnNumber} | Méfiance actuelle: ${Math.round(currentSuspicion)}% | Chrono: ${Math.max(1, Math.ceil(remainingSeconds))}s]\nRéplique du joueur : "${playerInput.trim()}"`
 
   const { contents, openingLineDe } = buildStrictContents(history, currentUserMessage)
+  const reinjectedScars = sceneId === 'scene_2b_hotel' ? getReinjectedScarsForScene2B() : []
 
   const payload = {
     systemInstruction: {
-      parts: [{ text: buildSystemInstruction(openingLineDe) }],
+      parts: [{ text: buildSystemInstruction(sceneId, openingLineDe, reinjectedScars) }],
     },
     contents,
     generationConfig: {
@@ -384,6 +451,7 @@ export async function generateHerrWeberTurn({
     console.error('[GeminiService] HTTP Error', {
       status,
       model: GEMINI_MODEL,
+      sceneId,
       body: rawErrorBody,
     })
 
@@ -429,7 +497,7 @@ export async function generateHerrWeberTurn({
       .replace(/^```json\s*/i, '')
       .replace(/\s*```$/, '')
     const parsed = JSON.parse(cleaned) as unknown
-    return normalizeLLMResponse(parsed)
+    return normalizeLLMResponse(parsed, sceneId)
   } catch (err) {
     console.error('[GeminiService] Invalid JSON response:', rawText, err)
     throw new GeminiServiceError('Réponse JSON invalide reçue de Gemini. Réessayez.', false)

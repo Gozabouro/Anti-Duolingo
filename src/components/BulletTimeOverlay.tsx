@@ -2,6 +2,7 @@ import type { LLMTurnResponse } from '../types/game'
 
 interface BulletTimeOverlayProps {
   isOpen: boolean
+  npcName: string
   turnData: LLMTurnResponse
 }
 
@@ -37,7 +38,7 @@ function renderHighlightedDialogue(dialogueDe: string, pivotWord: string) {
   )
 }
 
-export function BulletTimeOverlay({ isOpen, turnData }: BulletTimeOverlayProps) {
+export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverlayProps) {
   if (!isOpen) return null
 
   return (
@@ -59,7 +60,7 @@ export function BulletTimeOverlay({ isOpen, turnData }: BulletTimeOverlayProps) 
         {/* 1. Last NPC Sentence + Highlighted Pivot Word + Short French Nuance */}
         <div className="space-y-2 rounded-xl bg-white/[0.03] p-3.5">
           <span className="font-mono text-[10px] tracking-wider text-slate-400 uppercase">
-            Herr Weber
+            {npcName}
           </span>
           <p className="text-[17px] leading-snug font-medium text-slate-50">
             « {renderHighlightedDialogue(turnData.dialogue_de, turnData.pivot_word)} »

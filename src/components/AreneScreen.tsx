@@ -14,6 +14,7 @@ import { getSuspicionTier } from './AmbientHalo'
 import { BulletTimeOverlay } from './BulletTimeOverlay'
 
 interface AreneScreenProps {
+  npcName: string
   remainingMs: number
   suspicion: number
   playMode: PlayMode
@@ -61,6 +62,7 @@ function computeEphemeralOpacity(
 }
 
 export function AreneScreen({
+  npcName,
   remainingMs,
   suspicion,
   playMode,
@@ -265,7 +267,7 @@ export function AreneScreen({
         <div
           id="arena-suspicion-bar"
           role="progressbar"
-          aria-label="Niveau de méfiance de Herr Weber"
+          aria-label={`Niveau de méfiance de ${npcName}`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(suspicion)}
@@ -278,12 +280,12 @@ export function AreneScreen({
         </div>
       </header>
 
-      {/* CENTER: Synchronized Soundwave + Herr Weber Dialogue (both modes) + Discreet Replay */}
+      {/* CENTER: Synchronized Soundwave + NPC Dialogue (both modes) + Discreet Replay */}
       <section
         aria-live="polite"
         className="relative my-auto flex flex-col items-center justify-center px-2 text-center"
       >
-        {/* Animated Soundwave synchronized with Herr Weber TTS & Player Mic */}
+        {/* Animated Soundwave synchronized with NPC TTS & Player Mic */}
         <div aria-hidden="true" className="flex h-16 items-center justify-center gap-1.5">
           {WAVE_BARS.map((weight, index) => {
             const amplitudeScale = isBulletTimeActive
@@ -325,7 +327,7 @@ export function AreneScreen({
           })}
         </div>
 
-        {/* Herr Weber Written Line (shown in BOTH Stealth & Vocal modes as browser-TTS safety net) */}
+        {/* NPC Written Line (shown in BOTH Stealth & Vocal modes as browser-TTS safety net) */}
         <div className="mt-6 flex min-h-[96px] max-w-[340px] flex-col items-center">
           {isLoading ? (
             <p className="font-mono text-xs tracking-wider text-slate-400">...</p>
@@ -351,7 +353,7 @@ export function AreneScreen({
                   id="btn-replay-dialogue"
                   type="button"
                   onClick={onReplayDialogue}
-                  aria-label="Réécouter la réplique de Herr Weber"
+                  aria-label={`Réécouter la réplique de ${npcName}`}
                   className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 font-mono text-[10.5px] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200 active:scale-95"
                 >
                   <Volume2
@@ -422,7 +424,7 @@ export function AreneScreen({
       </section>
 
       {/* SCREEN 3: Instant 0ms Pre-calculated Bullet-Time Overlay */}
-      <BulletTimeOverlay isOpen={isBulletTimeActive} turnData={currentTurn} />
+      <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} />
 
       {/* BOTTOM THUMB ZONE: Strictly 2 Interactive Controls */}
       <footer className="relative z-40 space-y-2.5">

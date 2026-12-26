@@ -1,34 +1,41 @@
-import { ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
 import { useState } from 'react'
-import { SCENE_1_CONFIG, SCENE_1_MUNITIONS } from '../data/scenarios'
+import type { SceneConfig } from '../data/scenarios'
 import { audioService } from '../services/audioService'
-import type { PlayMode } from '../types/game'
+import type { PlayMode, StoredScar } from '../types/game'
 
 interface PlanqueScreenProps {
+  sceneConfig: SceneConfig
   hasApiKey: boolean
   playMode: PlayMode
   savedScarsCount: number
+  reinjectedScars: StoredScar[]
   onChangePlayMode: (mode: PlayMode) => void
   onOpenApiModal: () => void
   onEnterArena: () => void
+  onReturnToScene1?: () => void
 }
 
 export function PlanqueScreen({
+  sceneConfig,
   hasApiKey,
   playMode,
   savedScarsCount,
+  reinjectedScars,
   onChangePlayMode,
   onOpenApiModal,
   onEnterArena,
+  onReturnToScene1,
 }: PlanqueScreenProps) {
   const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null)
   const isVoiceSupported = audioService.isPushToTalkSupported()
+  const isScene2B = sceneConfig.id === 'scene_2b_hotel'
 
   const handlePlayChunk = (chunkId: string, chunkDe: string) => {
     setSpeakingChunkId(chunkId)
     audioService.speakGerman(chunkDe, {
       rate: 0.9,
-      pitch: 1.0,
+      voicePersona: sceneConfig.voicePersona,
       immediate: true,
       onStart: () => setSpeakingChunkId(chunkId),
       onEnd: () => {
@@ -44,15 +51,27 @@ export function PlanqueScreen({
 
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-4 pt-3.5 pb-4">
-      {/* Top Header: Station Timestamp + Discreet API Key Trigger */}
-      <header className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      {/* Top Header: Station/Hotel Timestamp + Discreet API Key Trigger */}
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {isScene2B && onReturnToScene1 && (
+            <button
+              id="btn-back-scene1"
+              type="button"
+              onClick={onReturnToScene1}
+              aria-label="Retourner à la Scène 1 (Gleis 7)"
+              title="Retour à Gleis 7"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
           <span className="font-mono text-xs font-semibold tracking-widest text-slate-200">
-            {SCENE_1_CONFIG.timeCode}
+            {sceneConfig.timeCode}
           </span>
           <span className="text-slate-600">/</span>
-          <span className="font-mono text-[11px] tracking-[0.18em] text-slate-400 uppercase">
-            {SCENE_1_CONFIG.location}
+          <span className="truncate font-mono text-[11px] tracking-[0.16em] text-slate-400 uppercase">
+            {sceneConfig.location}
           </span>
         </div>
 
@@ -60,9 +79,9 @@ export function PlanqueScreen({
           id="btn-open-api-modal"
           type="button"
           onClick={onOpenApiModal}
-          aria-label={hasApiKey ? 'Clé API Gemini configurée' : 'Configurer la clé API Gemini'}
-          title={hasApiKey ? 'Clé API Gemini active' : 'Clé API Gemini requise'}
-          className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+          aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
+          title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
+          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
         >
           <KeyRound className="h-3.5 w-3.5" />
           <span
@@ -73,18 +92,18 @@ export function PlanqueScreen({
         </button>
       </header>
 
-      {/* Scrollable Center: Narrative Brief + 5 Munitions Cards */}
+      {/* Scrollable Center: Narrative Brief + Optional Reinjected Scars + 5 Munitions Cards */}
       <div className="noir-scroll my-2 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
         <section aria-labelledby="planque-scene-heading">
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2">
             <h1
               id="planque-scene-heading"
-              className="text-xl font-bold tracking-tight text-slate-50"
+              className="text-lg font-bold tracking-tight text-slate-50"
             >
-              {SCENE_1_CONFIG.title}
+              {sceneConfig.title}
             </h1>
             {savedScarsCount > 0 && (
-              <span className="font-mono text-[10px] tracking-wider text-slate-500 uppercase">
+              <span className="shrink-0 font-mono text-[10px] tracking-wider text-slate-500 uppercase">
                 {savedScarsCount} {savedScarsCount > 1 ? 'cicatrices' : 'cicatrice'}
               </span>
             )}
@@ -92,8 +111,20 @@ export function PlanqueScreen({
 
           {/* 3-line max narrative brief */}
           <p className="mt-1 line-clamp-3 text-[12.5px] leading-snug text-slate-300/90">
-            {SCENE_1_CONFIG.briefLines.join(' ')}
+            {sceneConfig.briefLines.join(' ')}
           </p>
+
+          {/* Subtle roguelike indicator when Scene 1 Scars are reinjected into Scene 2B */}
+          {isScene2B && reinjectedScars.length > 0 && (
+            <div className="mt-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.07] px-2.5 py-1.5">
+              <span className="font-mono text-[9.5px] font-semibold tracking-wider text-amber-300 uppercase">
+                Cicatrices réinjectées · Scène 1
+              </span>
+              <p className="mt-0.5 truncate text-[11px] text-amber-100/90">
+                {reinjectedScars.map((s) => s.native_upgrade_de).join(' · ')}
+              </p>
+            </div>
+          )}
         </section>
 
         {/* 5 Munitions (Chunks A1) — Tap to listen in de-DE */}
@@ -106,7 +137,7 @@ export function PlanqueScreen({
           </div>
 
           <div className="space-y-1.5">
-            {SCENE_1_MUNITIONS.map((item, idx) => {
+            {sceneConfig.munitions.map((item, idx) => {
               const isSpeaking = speakingChunkId === item.id
               return (
                 <button
@@ -200,7 +231,7 @@ export function PlanqueScreen({
           onClick={handleEnterClick}
           className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-slate-100 py-3.5 text-sm font-bold tracking-wide text-slate-950 transition-all hover:bg-white active:scale-[0.99]"
         >
-          <span>ENTRER SUR LE QUAI</span>
+          <span>{sceneConfig.ctaLabel}</span>
           <ArrowRight className="h-4 w-4" />
         </button>
       </footer>

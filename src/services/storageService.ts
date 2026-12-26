@@ -2,6 +2,7 @@ import type { PlayMode, StoredScar } from '../types/game'
 
 const STORAGE_KEYS = {
   apiKey: 'gleis7_gemini_api_key',
+  elevenLabsApiKey: 'elevenlabs_api_key',
   playMode: 'gleis7_play_mode',
   scars: 'gleis7_scars_v1',
 } as const
@@ -22,6 +23,27 @@ export function setStoredApiKey(key: string): void {
       return
     }
     localStorage.setItem(STORAGE_KEYS.apiKey, trimmed)
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+}
+
+export function getStoredElevenLabsKey(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.elevenLabsApiKey)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setStoredElevenLabsKey(key: string): void {
+  try {
+    const trimmed = key.trim()
+    if (!trimmed) {
+      localStorage.removeItem(STORAGE_KEYS.elevenLabsApiKey)
+      return
+    }
+    localStorage.setItem(STORAGE_KEYS.elevenLabsApiKey, trimmed)
   } catch {
     // Ignore storage quota or private mode failures
   }

@@ -3,15 +3,22 @@
  *
  * Architecture:
  * - Station Ambience: procedural Web Audio API night train station hum + BiquadFilterNode low-pass for Bullet-Time.
- * - TTS: modular TTSProvider interface (default: browser speechSynthesis de-DE, ready for ElevenLabs v2 swap).
+ * - TTS: modular TTSProvider interface:
+ *   1. ElevenLabsTTSProvider (`eleven_flash_v2_5`) with male (Herr Weber) & female (Frau Vogel) presets
+ *      and silent automatic fallback to BrowserSpeechTTSProvider on missing key, quota, or network errors.
+ *   2. BrowserSpeechTTSProvider (`window.speechSynthesis` de-DE) prioritizing German male voices
+ *      (Stefan, Hans, Martin, Conrad, de-de-x-deb, Male) with pitch 0.80 for Herr Weber.
  * - STT Tap-to-Talk: Web Speech API (SpeechRecognition / webkitSpeechRecognition) in de-DE,
  *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
  */
+
+export type VoicePersona = 'male' | 'female'
 
 export interface SpeakOptions {
   lang?: string
   rate?: number
   pitch?: number
+  voicePersona?: VoicePersona
   /** When true, invoke speechSynthesis synchronously inside the caller's click gesture (unlocks Android autoplay). */
   immediate?: boolean
   onStart?: () => void
@@ -19,7 +26,7 @@ export interface SpeakOptions {
 }
 
 /**
- * Modular TTS interface designed for a drop-in ElevenLabs provider in v2.
+ * Modular TTS interface designed for drop-in providers (Browser Speech / ElevenLabs).
  */
 export interface TTSProvider {
   readonly name: string
@@ -86,8 +93,11 @@ declare global {
 }
 
 /* ============================================================================
- * 1. MODULAR TTS PROVIDER (Default: window.speechSynthesis de-DE)
+ * 1A. BROWSER SPEECH TTS PROVIDER (Fallback — Masculine German Priority)
  * ========================================================================== */
+
+const MALE_GERMAN_VOICE_PATTERN = /stefan|hans|martin|conrad|de-de-x-deb|markus|yannick|male/i
+const FEMALE_GERMAN_VOICE_PATTERN = /anna|katja|amala|hedda|vicki|petra|de-de-x-dea|de-de-x-deg|female/i
 
 class BrowserSpeechTTSProvider implements TTSProvider {
   readonly name = 'browser-speech-synthesis'
@@ -119,8 +129,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     }
   }
 
-  private pickGermanVoice(targetLang: string): SpeechSynthesisVoice | null {
-    // Always re-query if cache is empty (Android Chrome often populates voices lazily)
+  private pickGermanVoice(targetLang: string, persona: VoicePersona): SpeechSynthesisVoice | null {
     if (this.cachedVoices.length === 0) {
       this.refreshVoices()
     }
@@ -130,7 +139,9 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     const normalizedTarget = targetLang.toLowerCase()
     const exactVoices = this.cachedVoices.filter(
-      (v) => v.lang.toLowerCase() === normalizedTarget || v.lang.toLowerCase().replace('_', '-') === normalizedTarget,
+      (v) =>
+        v.lang.toLowerCase() === normalizedTarget ||
+        v.lang.toLowerCase().replace('_', '-') === normalizedTarget,
     )
     const germanVoices =
       exactVoices.length > 0
@@ -139,10 +150,20 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     if (germanVoices.length === 0) return null
 
-    // Prefer natural Google / Microsoft / Apple voices when available
-    const preferred = germanVoices.find((v) =>
-      /google|microsoft|anna|markus|stefan|petra|yannick/i.test(v.name),
-    )
+    if (persona === 'male') {
+      const maleVoice = germanVoices.find((v) =>
+        MALE_GERMAN_VOICE_PATTERN.test(`${v.name} ${v.voiceURI}`),
+      )
+      if (maleVoice) return maleVoice
+    } else {
+      const femaleVoice = germanVoices.find((v) =>
+        FEMALE_GERMAN_VOICE_PATTERN.test(`${v.name} ${v.voiceURI}`),
+      )
+      if (femaleVoice) return femaleVoice
+    }
+
+    // Fallback to any natural Google / Microsoft / Apple German voice
+    const preferred = germanVoices.find((v) => /google|microsoft|apple/i.test(v.name))
     return preferred ?? germanVoices[0] ?? null
   }
 
@@ -171,13 +192,10 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       return
     }
 
-    // Invalidate any previous utterance callback chain
     this.activeUtteranceId += 1
     this.clearFallbackTimer()
 
     try {
-      // On Android Chrome, only cancel if something is actively speaking/pending
-      // to avoid dropping the utterance queued synchronously right after.
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
         window.speechSynthesis.cancel()
       }
@@ -189,9 +207,11 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     }
 
     const utteranceId = this.activeUtteranceId
+    const persona: VoicePersona = options.voicePersona ?? 'male'
     const lang = options.lang ?? 'de-DE'
     const rate = options.rate ?? 0.9
-    const pitch = options.pitch ?? 0.96
+    // Lower pitch (0.80) for Herr Weber masculine voice; natural 1.0 for Frau Vogel
+    const pitch = options.pitch ?? (persona === 'male' ? 0.8 : 1.0)
 
     const utterance = new SpeechSynthesisUtterance(cleanText)
     utterance.lang = lang
@@ -199,8 +219,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
     utterance.pitch = pitch
     utterance.volume = 1
 
-    // Pick de-DE voice if already loaded; never block playback if getVoices() is still empty
-    const voice = this.pickGermanVoice(lang)
+    const voice = this.pickGermanVoice(lang, persona)
     if (voice) {
       utterance.voice = voice
     }
@@ -223,7 +242,6 @@ class BrowserSpeechTTSProvider implements TTSProvider {
 
     try {
       window.speechSynthesis.speak(utterance)
-      // Safety guard in case mobile browser omits onend
       const maxDurationMs = Math.max(4500, cleanText.length * 160)
       this.fallbackTimerId = window.setTimeout(finishOnce, maxDurationMs)
     } catch {
@@ -243,6 +261,161 @@ class BrowserSpeechTTSProvider implements TTSProvider {
         // Ignore browser speechSynthesis cancel errors
       }
     }
+  }
+}
+
+/* ============================================================================
+ * 1B. ELEVENLABS TTS PROVIDER (eleven_flash_v2_5 + Silent Fallback)
+ * ========================================================================== */
+
+const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'
+const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
+  male: 'pNInz6obpgDQGcFmaJgB', // Deep masculine voice for Herr Weber
+  female: 'EXAVITQu4vr4xnSDxMaL', // Strict feminine voice for Frau Vogel
+}
+
+export class ElevenLabsTTSProvider implements TTSProvider {
+  readonly name = 'elevenlabs-flash-v2.5'
+  private apiKey: string
+  private readonly fallback: BrowserSpeechTTSProvider
+  private activeRequestId = 0
+  private abortController: AbortController | null = null
+  private activeAudio: HTMLAudioElement | null = null
+  private activeObjectUrl: string | null = null
+
+  constructor(apiKey: string, fallback: BrowserSpeechTTSProvider) {
+    this.apiKey = apiKey.trim()
+    this.fallback = fallback
+  }
+
+  setApiKey(apiKey: string): void {
+    this.apiKey = apiKey.trim()
+  }
+
+  isSupported(): boolean {
+    return typeof window !== 'undefined' && typeof fetch === 'function' && this.apiKey.length > 0
+  }
+
+  private cleanupAudio(): void {
+    if (this.activeAudio) {
+      try {
+        this.activeAudio.pause()
+        this.activeAudio.src = ''
+      } catch {
+        // Ignore media cleanup errors
+      }
+      this.activeAudio = null
+    }
+    if (this.activeObjectUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl)
+      this.activeObjectUrl = null
+    }
+  }
+
+  speak(text: string, options: SpeakOptions = {}): void {
+    const cleanText = text.trim()
+    if (!cleanText) {
+      options.onEnd?.()
+      return
+    }
+
+    if (!this.isSupported()) {
+      this.fallback.speak(cleanText, options)
+      return
+    }
+
+    this.stop()
+    const requestId = ++this.activeRequestId
+    const persona: VoicePersona = options.voicePersona ?? 'male'
+    const voiceId = ELEVENLABS_VOICE_IDS[persona]
+    const controller = new AbortController()
+    this.abortController = controller
+
+    const runFallbackSilently = () => {
+      if (requestId !== this.activeRequestId) return
+      this.cleanupAudio()
+      this.fallback.speak(cleanText, options)
+    }
+
+    void (async () => {
+      try {
+        const response = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+          {
+            method: 'POST',
+            headers: {
+              'xi-api-key': this.apiKey,
+              'Content-Type': 'application/json',
+              Accept: 'audio/mpeg',
+            },
+            body: JSON.stringify({
+              text: cleanText,
+              model_id: ELEVENLABS_MODEL_ID,
+              voice_settings: {
+                stability: 0.55,
+                similarity_boost: 0.78,
+                speed: Math.min(1.2, Math.max(0.7, options.rate ?? 0.9)),
+              },
+            }),
+            signal: controller.signal,
+          },
+        )
+
+        if (requestId !== this.activeRequestId) return
+
+        if (!response.ok) {
+          console.warn(
+            `[AudioService] ElevenLabs HTTP ${response.status} — silent fallback to browser TTS`,
+          )
+          runFallbackSilently()
+          return
+        }
+
+        const audioBlob = await response.blob()
+        if (requestId !== this.activeRequestId) return
+
+        const objectUrl = URL.createObjectURL(audioBlob)
+        const audio = new Audio(objectUrl)
+        this.activeAudio = audio
+        this.activeObjectUrl = objectUrl
+
+        let finished = false
+        const finishOnce = () => {
+          if (finished || requestId !== this.activeRequestId) return
+          finished = true
+          this.cleanupAudio()
+          options.onEnd?.()
+        }
+
+        audio.onplay = () => {
+          if (requestId !== this.activeRequestId) return
+          options.onStart?.()
+        }
+        audio.onended = finishOnce
+        audio.onerror = () => {
+          if (requestId !== this.activeRequestId) return
+          runFallbackSilently()
+        }
+
+        await audio.play()
+      } catch (err) {
+        if (controller.signal.aborted || requestId !== this.activeRequestId) {
+          return
+        }
+        console.warn('[AudioService] ElevenLabs playback failed — silent fallback to browser TTS', err)
+        runFallbackSilently()
+      }
+    })()
+  }
+
+  stop(): void {
+    this.activeRequestId += 1
+    if (this.abortController) {
+      this.abortController.abort()
+      this.abortController = null
+    }
+    this.cleanupAudio()
+    this.fallback.stop()
   }
 }
 
@@ -295,7 +468,6 @@ class StationAmbienceEngine {
         data[i] = lastOut * 2.4
       }
 
-      // Crossfade loop seam for click-free infinite loop
       const fadeSamples = Math.min(Math.floor(sampleRate * 0.15), Math.floor(length / 4))
       for (let i = 0; i < fadeSamples; i++) {
         const t = i / fadeSamples
@@ -536,7 +708,6 @@ class TapToTalkEngine {
       return false
     }
 
-    // Cancel any leftover session cleanly before starting
     this.cancel()
 
     this.callbacks = callbacks
@@ -579,7 +750,6 @@ class TapToTalkEngine {
       const combined = `${cleanFinal} ${cleanInterim}`.replace(/\s+/g, ' ').trim()
       const candidate = combined || cleanFinal || cleanInterim
 
-      // Never overwrite a captured transcript with an empty trailing Android event
       if (candidate) {
         this.latestTranscript = candidate
         this.callbacks.onTranscriptUpdate?.(candidate)
@@ -609,10 +779,8 @@ class TapToTalkEngine {
         return
       }
       if (event.error === 'no-speech') {
-        // Let onend handle clean termination without leaving button green
         return
       }
-      // If we already captured text before a minor error, still allow onend to deliver it
       if (!this.latestTranscript.trim()) {
         this.shouldEmitResult = false
         this.callbacks.onError?.('Capture vocale interrompue. Appuyez pour réessayer.')
@@ -643,7 +811,6 @@ class TapToTalkEngine {
 
   stop(): void {
     this.lastMicStoppedAt = Date.now()
-    // Reset visual recording state immediately on stop tap so the button can never stay stuck green
     this.isListening = false
     this.callbacks.onListeningChange?.(false)
 
@@ -664,7 +831,6 @@ class TapToTalkEngine {
       return
     }
 
-    // 1.5s safety timeout guarantees clean release + transcript delivery if Android Chrome omits onend
     this.stopSafetyTimerId = window.setTimeout(() => {
       if (this.recognition !== currentRecognition) return
       try {
@@ -704,7 +870,9 @@ class TapToTalkEngine {
  * PUBLIC SINGLETON FACADE
  * ========================================================================== */
 
-let ttsProvider: TTSProvider = new BrowserSpeechTTSProvider()
+const browserTTSProvider = new BrowserSpeechTTSProvider()
+const elevenLabsTTSProvider = new ElevenLabsTTSProvider('', browserTTSProvider)
+let ttsProvider: TTSProvider = browserTTSProvider
 const ambienceEngine = new StationAmbienceEngine()
 const tapToTalkEngine = new TapToTalkEngine()
 let pendingSpeakTimerId: number | null = null
@@ -717,11 +885,18 @@ function clearPendingSpeakTimer(): void {
 }
 
 export const audioService = {
-  /** Swap TTS implementation (e.g. ElevenLabs provider in v2). */
+  /** Swap TTS implementation directly if needed. */
   setTTSProvider(provider: TTSProvider): void {
     clearPendingSpeakTimer()
     ttsProvider.stop()
     ttsProvider = provider
+  },
+
+  /** Enable ElevenLabs realistic voice when an API key is provided, or fall back to browser TTS. */
+  setElevenLabsApiKey(apiKey: string): void {
+    const trimmed = apiKey.trim()
+    elevenLabsTTSProvider.setApiKey(trimmed)
+    ttsProvider = trimmed ? elevenLabsTTSProvider : browserTTSProvider
   },
 
   /** Start/resume night train station procedural ambience (call synchronously on user click). */
@@ -740,17 +915,19 @@ export const audioService = {
   },
 
   /**
-   * Speak German text via active TTS provider (default: de-DE at 0.90x for A1 clarity).
-   * - If `options.immediate` is true (direct click handler), executes synchronously to unlock Android autoplay.
+   * Speak German text via active TTS provider (ElevenLabs flash v2.5 with silent browser fallback).
+   * - If `options.immediate` is true (direct click handler), executes synchronously.
    * - Otherwise respects a 250ms post-mic cooldown so Android releases microphone audio focus first.
    */
   speakGerman(text: string, options: SpeakOptions = {}): void {
     clearPendingSpeakTimer()
 
+    const persona: VoicePersona = options.voicePersona ?? 'male'
     const mergedOptions: SpeakOptions = {
       lang: 'de-DE',
       rate: 0.9,
-      pitch: 0.96,
+      voicePersona: persona,
+      pitch: options.pitch ?? (persona === 'male' ? 0.8 : 1.0),
       ...options,
     }
 

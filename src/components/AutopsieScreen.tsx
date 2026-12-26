@@ -1,39 +1,44 @@
 import { ArrowRight, RotateCcw } from 'lucide-react'
-import { useState } from 'react'
+import type { SceneConfig } from '../data/scenarios'
 import type { DefeatReason, LLMTurnResponse, StoredScar } from '../types/game'
 
 interface AutopsieScreenProps {
+  sceneConfig: SceneConfig
   outcome: 'victory' | 'defeat'
   defeatReason: DefeatReason
   finalTurn: LLMTurnResponse
   criticalScars: StoredScar[]
   totalStoredScars: number
   onRewind: () => void
+  onBranchToScene2B: () => void
+  onReturnToScene1: () => void
 }
 
 export function AutopsieScreen({
+  sceneConfig,
   outcome,
   defeatReason,
   finalTurn,
   criticalScars,
   totalStoredScars,
   onRewind,
+  onBranchToScene2B,
+  onReturnToScene1,
 }: AutopsieScreenProps) {
-  const [showScene2BNotice, setShowScene2BNotice] = useState(false)
-
   const isVictory = outcome === 'victory'
+  const isScene1 = sceneConfig.id === 'scene_1_gleis_7'
 
   const headline = isVictory
-    ? 'ACCÈS QUAI 7 DÉBLOQUÉ'
+    ? sceneConfig.victoryHeadline
     : defeatReason === 'timeout'
-      ? '23:43 — DÉPART MANQUÉ'
-      : 'INTERPELLATION — POSTE DB'
+      ? sceneConfig.defeatTimeoutHeadline
+      : sceneConfig.defeatNpcHeadline
 
   const subheadline = isVictory
-    ? 'Vous récupérez l’enveloppe dans la consigne 47 et montez dans l’ICE juste avant le coup de sifflet.'
+    ? sceneConfig.victorySubheadline
     : defeatReason === 'timeout'
-      ? 'Les portes automatiques du dernier train se verrouillent sous vos yeux. Quai désert.'
-      : 'La méfiance de Herr Weber a atteint le point de rupture. Il vous escorte hors du quai.'
+      ? sceneConfig.defeatTimeoutSubheadline
+      : sceneConfig.defeatNpcSubheadline
 
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-5 pt-5 pb-5">
@@ -48,17 +53,17 @@ export function AutopsieScreen({
             Autopsie du Légiste
           </span>
           <span className="font-mono text-[10px] tracking-wider text-slate-500 uppercase">
-            Gleis 7 · Fin de séquence
+            {sceneConfig.title} · Fin
           </span>
         </div>
 
         <h1 className="text-xl font-bold tracking-tight text-slate-50">{headline}</h1>
         <p className="text-xs leading-relaxed text-slate-300/90">{subheadline}</p>
 
-        {/* Closing line from Herr Weber */}
+        {/* Closing line from active NPC */}
         <div className="noir-glass mt-2 rounded-xl px-3.5 py-2.5">
           <span className="font-mono text-[10px] tracking-wider text-slate-400 uppercase">
-            Dernière réplique · Herr Weber
+            Dernière réplique · {sceneConfig.npcName}
           </span>
           <p className="mt-0.5 text-sm font-medium text-slate-100">
             « {finalTurn.dialogue_de} »
@@ -122,8 +127,8 @@ export function AutopsieScreen({
               Exécution sans bavure
             </span>
             <p className="text-xs leading-relaxed text-slate-300">
-              Aucune cicatrice critique relevée pendant l’échange. Vos chunks ont maintenu Herr
-              Weber sous le seuil d’alerte.
+              Aucune cicatrice critique relevée pendant l’échange. Vos chunks ont maintenu{' '}
+              {sceneConfig.npcName} sous le seuil d’alerte.
             </p>
             <div className="border-t border-white/[0.06] pt-2.5">
               <span className="font-mono text-[10px] tracking-wider text-amber-300/90 uppercase">
@@ -151,31 +156,17 @@ export function AutopsieScreen({
                 Chunk réflexe de survie
               </span>
               <p className="mt-1 text-sm font-semibold text-slate-100">
-                Entschuldigung, mein Zug fährt gleich ab!
+                {sceneConfig.survivalChunkDe}
               </p>
-              <p className="mt-0.5 text-[11.5px] text-slate-400">
-                Signaler immédiatement l’urgence du départ
-              </p>
+              <p className="mt-0.5 text-[11.5px] text-slate-400">{sceneConfig.survivalChunkFr}</p>
             </div>
           </article>
-        )}
-
-        {showScene2BNotice && (
-          <div className="noir-glass-heavy rounded-xl border border-amber-400/25 p-3.5">
-            <p className="font-mono text-[10.5px] font-semibold tracking-wider text-amber-300 uppercase">
-              00:15 — Hôtel Friedrichstraße (Étape 4)
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-300">
-              Vos cicatrices sont archivées dans votre dossier. La bifurcation dynamique vers la
-              Scène 2B sera activée à l’Étape 4 du plan.
-            </p>
-          </div>
         )}
       </section>
 
       {/* Bottom Bifurcator Actions */}
       <footer className="space-y-2.5 pt-1">
-        {!isVictory ? (
+        {!isVictory && isScene1 ? (
           <>
             <button
               id="btn-rewind-scene"
@@ -190,14 +181,14 @@ export function AutopsieScreen({
             <button
               id="btn-branch-scene2b"
               type="button"
-              onClick={() => setShowScene2BNotice(true)}
+              onClick={onBranchToScene2B}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
             >
-              <span>ASSUMER LA GALÈRE (Scène 2B)</span>
+              <span>ASSUMER LA GALÈRE (SCÈNE 2B)</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </>
-        ) : (
+        ) : isScene1 ? (
           <button
             id="btn-replay-victory"
             type="button"
@@ -207,6 +198,28 @@ export function AutopsieScreen({
             <RotateCcw className="h-3.5 w-3.5" />
             <span>REMBOBINER LA SCÈNE</span>
           </button>
+        ) : (
+          <>
+            <button
+              id="btn-rewind-scene2b"
+              type="button"
+              onClick={onRewind}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 py-3.5 text-xs font-bold tracking-wider text-slate-950 uppercase transition-all hover:bg-white active:scale-[0.99]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>REJOUER HÔTEL FRIEDRICHSTRASSE</span>
+            </button>
+
+            <button
+              id="btn-return-scene1"
+              type="button"
+              onClick={onReturnToScene1}
+              className="noir-glass flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:bg-white/[0.08]"
+            >
+              <span>RETOUR AU GLEIS 7 (SCÈNE 1)</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </>
         )}
       </footer>
     </main>

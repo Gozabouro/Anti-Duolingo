@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AmbientHalo } from './components/AmbientHalo'
 import { ApiKeyModal } from './components/ApiKeyModal'
 import { AreneScreen } from './components/AreneScreen'
 import { AutopsieScreen } from './components/AutopsieScreen'
 import { PlanqueScreen } from './components/PlanqueScreen'
-import { pickOpeningTurn, SCENE_1_CONFIG } from './data/scenarios'
-import { audioService } from './services/audioService'
-import { GeminiServiceError, generateHerrWeberTurn } from './services/geminiService'
+import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
+import { audioService, type VoicePersona } from './services/audioService'
+import { GeminiServiceError, generateNpcTurn } from './services/geminiService'
 import {
   getStoredApiKey,
+  getStoredElevenLabsKey,
   getStoredPlayMode,
   getStoredScars,
   saveRunScars,
   setStoredApiKey,
+  setStoredElevenLabsKey,
   setStoredPlayMode,
 } from './services/storageService'
 import type {
@@ -20,6 +22,7 @@ import type {
   DialogueTurnRecord,
   LLMTurnResponse,
   PlayMode,
+  SceneId,
   ScreenId,
   StoredScar,
 } from './types/game'
@@ -27,8 +30,18 @@ import type {
 export default function App() {
   // Persistent settings & memory
   const [apiKey, setApiKey] = useState<string>(() => getStoredApiKey())
+  const [elevenLabsKey, setElevenLabsKey] = useState<string>(() => getStoredElevenLabsKey())
   const [playMode, setPlayMode] = useState<PlayMode>(() => getStoredPlayMode())
   const [storedScars, setStoredScars] = useState<StoredScar[]>(() => getStoredScars())
+
+  // Active scenario (Scene 1: Gleis 7 -> Scene 2B: Hôtel Friedrichstraße)
+  const [activeSceneId, setActiveSceneId] = useState<SceneId>('scene_1_gleis_7')
+  const activeScene = useMemo(() => getSceneConfig(activeSceneId), [activeSceneId])
+
+  // Sync ElevenLabs key with audioService
+  useEffect(() => {
+    audioService.setElevenLabsApiKey(elevenLabsKey)
+  }, [elevenLabsKey])
 
   // API Key modal state
   const [isApiModalOpen, setIsApiModalOpen] = useState(false)
@@ -37,10 +50,10 @@ export default function App() {
 
   // Screen & run state machine
   const [screen, setScreen] = useState<ScreenId>('planque')
-  const [remainingMs, setRemainingMs] = useState<number>(SCENE_1_CONFIG.durationMs)
-  const [suspicion, setSuspicion] = useState<number>(SCENE_1_CONFIG.initialSuspicion)
+  const [remainingMs, setRemainingMs] = useState<number>(activeScene.durationMs)
+  const [suspicion, setSuspicion] = useState<number>(activeScene.initialSuspicion)
   const [bulletTimeCharges, setBulletTimeCharges] = useState<number>(
-    SCENE_1_CONFIG.initialBulletTimeCharges,
+    activeScene.initialBulletTimeCharges,
   )
   const [bulletTimeUsedThisTurn, setBulletTimeUsedThisTurn] = useState(false)
   const [isBulletTimeActive, setIsBulletTimeActive] = useState(false)
@@ -49,7 +62,9 @@ export default function App() {
   const [isNpcSpeaking, setIsNpcSpeaking] = useState(false)
 
   // Turn & conversation state
-  const [currentTurn, setCurrentTurn] = useState<LLMTurnResponse>(() => pickOpeningTurn())
+  const [currentTurn, setCurrentTurn] = useState<LLMTurnResponse>(() =>
+    pickOpeningTurn('scene_1_gleis_7'),
+  )
   const [dialogueAgeMs, setDialogueAgeMs] = useState(0)
   const [history, setHistory] = useState<DialogueTurnRecord[]>([])
   const [turnNumber, setTurnNumber] = useState(1)
@@ -97,23 +112,26 @@ export default function App() {
     }
   }, [])
 
-  const speakHerrWeberLine = useCallback((dialogueDe: string, immediate = false) => {
-    setDialogueAgeMs(0)
-    setIsNpcSpeaking(true)
-    audioService.speakGerman(dialogueDe, {
-      rate: 0.9,
-      pitch: 0.95,
-      immediate,
-      onStart: () => {
-        setIsNpcSpeaking(true)
-        setDialogueAgeMs(0)
-      },
-      onEnd: () => {
-        setIsNpcSpeaking(false)
-        setDialogueAgeMs(0)
-      },
-    })
-  }, [])
+  const speakNpcLine = useCallback(
+    (dialogueDe: string, voicePersona: VoicePersona, immediate = false) => {
+      setDialogueAgeMs(0)
+      setIsNpcSpeaking(true)
+      audioService.speakGerman(dialogueDe, {
+        rate: 0.9,
+        voicePersona,
+        immediate,
+        onStart: () => {
+          setIsNpcSpeaking(true)
+          setDialogueAgeMs(0)
+        },
+        onEnd: () => {
+          setIsNpcSpeaking(false)
+          setDialogueAgeMs(0)
+        },
+      })
+    },
+    [],
+  )
 
   const finalizeRun = useCallback(
     (finalOutcome: 'victory' | 'defeat', reason: DefeatReason, scarsToSave: StoredScar[]) => {
@@ -131,42 +149,47 @@ export default function App() {
     [],
   )
 
-  const launchScene1Run = useCallback(() => {
-    if (closingTimeoutRef.current !== null) {
-      window.clearTimeout(closingTimeoutRef.current)
-      closingTimeoutRef.current = null
-    }
+  const launchSceneRun = useCallback(
+    (sceneId: SceneId = activeSceneId) => {
+      if (closingTimeoutRef.current !== null) {
+        window.clearTimeout(closingTimeoutRef.current)
+        closingTimeoutRef.current = null
+      }
 
-    const opening = pickOpeningTurn()
+      const scene = getSceneConfig(sceneId)
+      const opening = pickOpeningTurn(sceneId)
 
-    // Unlock Web Audio API & Android Chrome speechSynthesis synchronously inside the user's click gesture
-    audioService.startStationAmbience()
-    audioService.setBulletTimeFilter(false)
-    speakHerrWeberLine(opening.dialogue_de, true)
+      // Unlock Web Audio API & TTS synchronously inside the user's click gesture
+      audioService.startStationAmbience()
+      audioService.setBulletTimeFilter(false)
+      speakNpcLine(opening.dialogue_de, scene.voicePersona, true)
 
-    setRemainingMs(SCENE_1_CONFIG.durationMs)
-    setSuspicion(SCENE_1_CONFIG.initialSuspicion)
-    setBulletTimeCharges(SCENE_1_CONFIG.initialBulletTimeCharges)
-    setBulletTimeUsedThisTurn(false)
-    setIsBulletTimeActive(false)
-    setCurrentTurn(opening)
-    setDialogueAgeMs(0)
-    setHistory([
-      {
-        role: 'model',
-        text: opening.dialogue_de,
-        rawResponse: opening,
-      },
-    ])
-    setTurnNumber(1)
-    setRunScars([])
-    setIsLoading(false)
-    setIsClosingBeat(false)
-    setApiError(null)
-    setLastFailedInput(null)
-    setDefeatReason(null)
-    setScreen('arene')
-  }, [speakHerrWeberLine])
+      setActiveSceneId(sceneId)
+      setRemainingMs(scene.durationMs)
+      setSuspicion(scene.initialSuspicion)
+      setBulletTimeCharges(scene.initialBulletTimeCharges)
+      setBulletTimeUsedThisTurn(false)
+      setIsBulletTimeActive(false)
+      setCurrentTurn(opening)
+      setDialogueAgeMs(0)
+      setHistory([
+        {
+          role: 'model',
+          text: opening.dialogue_de,
+          rawResponse: opening,
+        },
+      ])
+      setTurnNumber(1)
+      setRunScars([])
+      setIsLoading(false)
+      setIsClosingBeat(false)
+      setApiError(null)
+      setLastFailedInput(null)
+      setDefeatReason(null)
+      setScreen('arene')
+    },
+    [activeSceneId, speakNpcLine],
+  )
 
   // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
   useEffect(() => {
@@ -187,9 +210,9 @@ export default function App() {
       lastTick = now
 
       const bulletActive = isBulletTimeRef.current
-      const timeFactor = bulletActive ? SCENE_1_CONFIG.bulletTimeSlowFactor : 1
+      const timeFactor = bulletActive ? activeScene.bulletTimeSlowFactor : 1
 
-      // Keep ephemeral text at 100% visibility while Herr Weber is speaking or in Bullet-Time;
+      // Keep ephemeral text at 100% visibility while NPC is speaking or in Bullet-Time;
       // only start the 5-second fade countdown AFTER audio playback finishes.
       setDialogueAgeMs((prevAge) =>
         bulletActive || isNpcSpeakingRef.current ? 0 : prevAge + dt,
@@ -209,7 +232,15 @@ export default function App() {
     return () => {
       window.clearInterval(intervalId)
     }
-  }, [screen, isLoading, apiError, isClosingBeat, isApiModalOpen, finalizeRun])
+  }, [
+    screen,
+    isLoading,
+    apiError,
+    isClosingBeat,
+    isApiModalOpen,
+    activeScene.bulletTimeSlowFactor,
+    finalizeRun,
+  ])
 
   const handleChangePlayMode = useCallback((mode: PlayMode) => {
     setPlayMode(mode)
@@ -219,32 +250,38 @@ export default function App() {
   const handleEnterArenaRequest = useCallback(() => {
     if (!apiKey.trim()) {
       setPendingArenaEntry(true)
-      setApiModalPrompt('Renseignez votre clé API Gemini pour lancer la simulation sur le Gleis 7.')
+      setApiModalPrompt(
+        `Renseignez votre clé API Gemini pour lancer la simulation (${activeScene.title}).`,
+      )
       setIsApiModalOpen(true)
       return
     }
-    launchScene1Run()
-  }, [apiKey, launchScene1Run])
+    launchSceneRun(activeSceneId)
+  }, [apiKey, activeScene.title, activeSceneId, launchSceneRun])
 
-  const handleSaveApiKey = useCallback(
-    (newKey: string) => {
-      setApiKey(newKey)
-      setStoredApiKey(newKey)
+  const handleSaveApiKeys = useCallback(
+    ({ geminiKey, elevenLabsKey: newElevenKey }: { geminiKey: string; elevenLabsKey: string }) => {
+      setApiKey(geminiKey)
+      setStoredApiKey(geminiKey)
+      setElevenLabsKey(newElevenKey)
+      setStoredElevenLabsKey(newElevenKey)
+      audioService.setElevenLabsApiKey(newElevenKey)
+
       setIsApiModalOpen(false)
       setApiModalPrompt(null)
 
-      if (newKey && pendingArenaEntry) {
+      if (geminiKey && pendingArenaEntry) {
         setPendingArenaEntry(false)
-        launchScene1Run()
+        launchSceneRun(activeSceneId)
         return
       }
       setPendingArenaEntry(false)
 
-      if (newKey && apiError?.isAuthError) {
+      if (geminiKey && apiError?.isAuthError) {
         setApiError(null)
       }
     },
-    [pendingArenaEntry, launchScene1Run, apiError],
+    [pendingArenaEntry, activeSceneId, launchSceneRun, apiError],
   )
 
   const handleStartBulletTime = useCallback(() => {
@@ -277,8 +314,9 @@ export default function App() {
       setLastFailedInput(cleanInput)
 
       try {
-        const response = await generateHerrWeberTurn({
+        const response = await generateNpcTurn({
           apiKey,
+          sceneId: activeSceneId,
           history,
           playerInput: cleanInput,
           currentSuspicion: suspicion,
@@ -301,7 +339,7 @@ export default function App() {
         if (response.scar_detected.triggered && response.scar_detected.native_upgrade_de) {
           const newScar: StoredScar = {
             id: `scar-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            sceneId: SCENE_1_CONFIG.id,
+            sceneId: activeSceneId,
             createdAt: Date.now(),
             player_attempt: response.scar_detected.player_attempt || cleanInput,
             native_upgrade_de: response.scar_detected.native_upgrade_de,
@@ -319,8 +357,8 @@ export default function App() {
 
         const nextSuspicion = Math.max(0, Math.min(100, suspicion + response.suspicion_delta))
 
-        // Speak Herr Weber's new line automatically in de-DE
-        speakHerrWeberLine(response.dialogue_de)
+        // Speak NPC's new line automatically in de-DE with scene persona
+        speakNpcLine(response.dialogue_de, activeScene.voicePersona, false)
 
         if (response.scene_status === 'victory' && nextSuspicion < 100) {
           setSuspicion(nextSuspicion)
@@ -358,6 +396,8 @@ export default function App() {
     },
     [
       apiKey,
+      activeSceneId,
+      activeScene.voicePersona,
       history,
       isClosingBeat,
       isLoading,
@@ -365,7 +405,7 @@ export default function App() {
       suspicion,
       turnNumber,
       finalizeRun,
-      speakHerrWeberLine,
+      speakNpcLine,
     ],
   )
 
@@ -377,24 +417,47 @@ export default function App() {
     }
   }, [lastFailedInput, submitPlayerTurn])
 
-  const handleRewindToPlanque = useCallback(() => {
+  const openPlanqueForScene = useCallback((sceneId: SceneId) => {
     if (closingTimeoutRef.current !== null) {
       window.clearTimeout(closingTimeoutRef.current)
       closingTimeoutRef.current = null
     }
+    const targetScene = getSceneConfig(sceneId)
     audioService.stopAll()
     setIsNpcSpeaking(false)
     setIsBulletTimeActive(false)
     setIsClosingBeat(false)
     setApiError(null)
-    setSuspicion(SCENE_1_CONFIG.initialSuspicion)
+    setActiveSceneId(sceneId)
+    setSuspicion(targetScene.initialSuspicion)
+    setRemainingMs(targetScene.durationMs)
     setScreen('planque')
   }, [])
+
+  const handleRewindToPlanque = useCallback(() => {
+    openPlanqueForScene(activeSceneId)
+  }, [activeSceneId, openPlanqueForScene])
+
+  const handleBranchToScene2B = useCallback(() => {
+    openPlanqueForScene('scene_2b_hotel')
+  }, [openPlanqueForScene])
+
+  const handleReturnToScene1 = useCallback(() => {
+    openPlanqueForScene('scene_1_gleis_7')
+  }, [openPlanqueForScene])
+
+  // Latest scars from Scene 1 to display when preparing Scene 2B
+  const reinjectedScars = useMemo(() => {
+    const scene1Scars = storedScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
+    return (scene1Scars.length > 0 ? scene1Scars : storedScars).slice(0, 2)
+  }, [storedScars])
 
   // Ambient suspicion level for background halo across screens
   const ambientSuspicion =
     screen === 'planque'
-      ? 25
+      ? activeSceneId === 'scene_2b_hotel'
+        ? 45
+        : 25
       : screen === 'autopsie'
         ? outcome === 'victory'
           ? 18
@@ -409,9 +472,11 @@ export default function App() {
 
         {screen === 'planque' && (
           <PlanqueScreen
+            sceneConfig={activeScene}
             hasApiKey={Boolean(apiKey.trim())}
             playMode={playMode}
             savedScarsCount={storedScars.length}
+            reinjectedScars={reinjectedScars}
             onChangePlayMode={handleChangePlayMode}
             onOpenApiModal={() => {
               setPendingArenaEntry(false)
@@ -419,11 +484,15 @@ export default function App() {
               setIsApiModalOpen(true)
             }}
             onEnterArena={handleEnterArenaRequest}
+            onReturnToScene1={
+              activeSceneId === 'scene_2b_hotel' ? handleReturnToScene1 : undefined
+            }
           />
         )}
 
         {screen === 'arene' && (
           <AreneScreen
+            npcName={activeScene.npcName}
             remainingMs={remainingMs}
             suspicion={suspicion}
             playMode={playMode}
@@ -436,7 +505,9 @@ export default function App() {
             isClosingBeat={isClosingBeat}
             apiError={apiError}
             onSendMessage={(text) => void submitPlayerTurn(text)}
-            onReplayDialogue={() => speakHerrWeberLine(currentTurn.dialogue_de, true)}
+            onReplayDialogue={() =>
+              speakNpcLine(currentTurn.dialogue_de, activeScene.voicePersona, true)
+            }
             onStartBulletTime={handleStartBulletTime}
             onEndBulletTime={handleEndBulletTime}
             onSwitchToStealth={() => handleChangePlayMode('stealth')}
@@ -451,20 +522,24 @@ export default function App() {
 
         {screen === 'autopsie' && (
           <AutopsieScreen
+            sceneConfig={activeScene}
             outcome={outcome}
             defeatReason={defeatReason}
             finalTurn={currentTurn}
             criticalScars={runScars.slice(0, 2)}
             totalStoredScars={storedScars.length}
             onRewind={handleRewindToPlanque}
+            onBranchToScene2B={handleBranchToScene2B}
+            onReturnToScene1={handleReturnToScene1}
           />
         )}
 
         <ApiKeyModal
           isOpen={isApiModalOpen}
           initialApiKey={apiKey}
+          initialElevenLabsKey={elevenLabsKey}
           promptMessage={apiModalPrompt}
-          onSave={handleSaveApiKey}
+          onSave={handleSaveApiKeys}
           onClose={() => {
             setIsApiModalOpen(false)
             setApiModalPrompt(null)
