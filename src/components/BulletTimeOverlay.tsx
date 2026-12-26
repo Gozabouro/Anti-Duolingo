@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+import { sfxService } from '../services/sfxService'
 import type { LLMTurnResponse } from '../types/game'
 
 interface BulletTimeOverlayProps {
@@ -39,6 +41,17 @@ function renderHighlightedDialogue(dialogueDe: string, pivotWord: string) {
 }
 
 export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverlayProps) {
+  const wasOpenRef = useRef(false)
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      sfxService.playBulletTimeIn()
+    } else if (!isOpen && wasOpenRef.current) {
+      sfxService.playBulletTimeOut()
+    }
+    wasOpenRef.current = isOpen
+  }, [isOpen])
+
   if (!isOpen) return null
 
   return (

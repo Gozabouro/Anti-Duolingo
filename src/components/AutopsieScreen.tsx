@@ -1,5 +1,7 @@
 import { ArrowRight, BookOpen, RotateCcw } from 'lucide-react'
+import { useEffect } from 'react'
 import type { SceneConfig } from '../data/scenarios'
+import { sfxService } from '../services/sfxService'
 import type { Act1JourneyState, DefeatReason, LLMTurnResponse, StoredScar } from '../types/game'
 
 interface AutopsieScreenProps {
@@ -39,6 +41,14 @@ export function AutopsieScreen({
   const isScene1 = sceneConfig.id === 'scene_1_gleis_7'
   const isScene2 = sceneConfig.id === 'scene_2a_ice' || sceneConfig.id === 'scene_2b_hotel'
   const isScene3 = sceneConfig.id === 'scene_3_cafe'
+
+  useEffect(() => {
+    if (isVictory) {
+      sfxService.playVictory()
+    } else {
+      sfxService.playDefeat()
+    }
+  }, [isVictory])
 
   const headline = isVictory
     ? sceneConfig.victoryHeadline

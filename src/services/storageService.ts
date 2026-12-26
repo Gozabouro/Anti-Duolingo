@@ -7,6 +7,8 @@ const STORAGE_KEYS = {
   scars: 'gleis7_scars_v1',
   masteredScarsCount: 'gleis7_mastered_scars_count_v1',
   lastAct1Branch: 'gleis7_last_act1_branch_v1',
+  sfxMuted: 'gleis7_sfx_muted_v1',
+  onboardingSeen: 'onboarding_seen',
 } as const
 
 export function getStoredApiKey(): string {
@@ -147,6 +149,38 @@ export function getStoredAct1Branch(): Act1Branch | null {
 export function setStoredAct1Branch(branch: Act1Branch): void {
   try {
     localStorage.setItem(STORAGE_KEYS.lastAct1Branch, branch)
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function getStoredSfxMuted(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.sfxMuted) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function setStoredSfxMuted(muted: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.sfxMuted, muted ? 'true' : 'false')
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function getOnboardingSeen(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.onboardingSeen) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function setOnboardingSeen(seen: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.onboardingSeen, seen ? 'true' : 'false')
   } catch {
     // Ignore storage failures
   }

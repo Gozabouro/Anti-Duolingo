@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { SceneVisuals } from '../data/scenarios'
 import { audioService } from '../services/audioService'
+import { sfxService } from '../services/sfxService'
 import type { LLMTurnResponse, PlayMode } from '../types/game'
 import { getSuspicionTier } from './AmbientHalo'
 import { BulletTimeOverlay } from './BulletTimeOverlay'
@@ -112,10 +113,11 @@ export function AreneScreen({
   const isUrgentChrono = remainingMs <= 15_000 && !isChronoPaused
   const showKeyboardInput = playMode === 'stealth' || quickKeyboardOverride
 
-  // Trigger short horizontal shake + red flash whenever player raises suspicion (suspicion_delta > 0)
+  // Trigger short horizontal shake + red flash + tension bass hit whenever player raises suspicion
   useEffect(() => {
     if (suspicionSpikeKey <= 0) return
     setIsSpikeFlashing(true)
+    sfxService.playTensionHit()
     const timerId = window.setTimeout(() => {
       setIsSpikeFlashing(false)
     }, 450)

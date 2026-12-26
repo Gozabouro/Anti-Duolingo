@@ -4,12 +4,15 @@ import { ApiKeyModal } from './components/ApiKeyModal'
 import { AreneScreen } from './components/AreneScreen'
 import { AutopsieScreen } from './components/AutopsieScreen'
 import { CicatricesModal } from './components/CicatricesModal'
+import { OnboardingModal } from './components/OnboardingModal'
 import { PlanqueScreen } from './components/PlanqueScreen'
 import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
 import { audioService, type VoicePersona } from './services/audioService'
 import { GeminiServiceError, generateNpcTurn } from './services/geminiService'
+import { sfxService } from './services/sfxService'
 import {
   getMasteredScarsCount,
+  getOnboardingSeen,
   getStoredAct1Branch,
   getStoredApiKey,
   getStoredElevenLabsKey,
@@ -17,6 +20,7 @@ import {
   getStoredScars,
   removeStoredScar,
   saveRunScars,
+  setOnboardingSeen,
   setStoredAct1Branch,
   setStoredApiKey,
   setStoredElevenLabsKey,
@@ -58,9 +62,11 @@ export default function App() {
     audioService.setElevenLabsApiKey(elevenLabsKey)
   }, [elevenLabsKey])
 
-  // API Key & Carnet de Cicatrices modal state
+  // API Key, Onboarding & Carnet de Cicatrices modal state
   const [isApiModalOpen, setIsApiModalOpen] = useState(false)
   const [isCicatricesModalOpen, setIsCicatricesModalOpen] = useState(false)
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => !getOnboardingSeen())
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => sfxService.isMuted())
   const [apiModalPrompt, setApiModalPrompt] = useState<string | null>(null)
   const [pendingArenaEntry, setPendingArenaEntry] = useState(false)
 
@@ -504,6 +510,22 @@ export default function App() {
     setMasteredScarsCount(getMasteredScarsCount())
   }, [])
 
+  const handleToggleSfxMute = useCallback(() => {
+    setSfxMuted((prev) => {
+      const next = !prev
+      sfxService.setMuted(next)
+      if (!next) {
+        sfxService.playUiTap()
+      }
+      return next
+    })
+  }, [])
+
+  const handleFinishOnboarding = useCallback(() => {
+    setOnboardingSeen(true)
+    setIsOnboardingOpen(false)
+  }, [])
+
   // Latest scars from Scene 1 to display when preparing Scene 2A / 2B / 3
   const reinjectedScars = useMemo(() => {
     const scene1Scars = storedScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
@@ -537,15 +559,24 @@ export default function App() {
             sceneConfig={activeScene}
             hasApiKey={Boolean(apiKey.trim())}
             playMode={playMode}
+            sfxMuted={sfxMuted}
             savedScarsCount={storedScars.length}
             reinjectedScars={reinjectedScars}
-            onChangePlayMode={handleChangePlayMode}
+            onChangePlayMode={(mode) => {
+              sfxService.playUiTap()
+              handleChangePlayMode(mode)
+            }}
+            onToggleSfxMute={handleToggleSfxMute}
             onOpenApiModal={() => {
               setPendingArenaEntry(false)
               setApiModalPrompt(null)
               setIsApiModalOpen(true)
             }}
-            onOpenCicatrices={() => setIsCicatricesModalOpen(true)}
+            onOpenOnboarding={() => setIsOnboardingOpen(true)}
+            onOpenCicatrices={() => {
+              sfxService.playUiTap()
+              setIsCicatricesModalOpen(true)
+            }}
             onEnterArena={handleEnterArenaRequest}
             onSelectScene={openPlanqueForScene}
           />
@@ -621,6 +652,8 @@ export default function App() {
           onMarkMastered={handleMarkScarMastered}
           onClose={() => setIsCicatricesModalOpen(false)}
         />
+
+        <OnboardingModal isOpen={isOnboardingOpen} onFinish={handleFinishOnboarding} />
       </div>
     </div>
   )

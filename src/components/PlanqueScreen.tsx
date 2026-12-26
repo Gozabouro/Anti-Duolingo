@@ -1,17 +1,30 @@
-import { ArrowRight, BookOpen, KeyRound, Mic, TrainFront, Volume2 } from 'lucide-react'
+import {
+  ArrowRight,
+  BookOpen,
+  HelpCircle,
+  KeyRound,
+  Mic,
+  TrainFront,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { useState } from 'react'
 import type { SceneConfig } from '../data/scenarios'
 import { audioService } from '../services/audioService'
+import { sfxService } from '../services/sfxService'
 import type { PlayMode, SceneId, StoredScar } from '../types/game'
 
 interface PlanqueScreenProps {
   sceneConfig: SceneConfig
   hasApiKey: boolean
   playMode: PlayMode
+  sfxMuted: boolean
   savedScarsCount: number
   reinjectedScars: StoredScar[]
   onChangePlayMode: (mode: PlayMode) => void
+  onToggleSfxMute: () => void
   onOpenApiModal: () => void
+  onOpenOnboarding: () => void
   onOpenCicatrices: () => void
   onEnterArena: () => void
   onSelectScene: (sceneId: SceneId) => void
@@ -28,10 +41,13 @@ export function PlanqueScreen({
   sceneConfig,
   hasApiKey,
   playMode,
+  sfxMuted,
   savedScarsCount,
   reinjectedScars,
   onChangePlayMode,
+  onToggleSfxMute,
   onOpenApiModal,
+  onOpenOnboarding,
   onOpenCicatrices,
   onEnterArena,
   onSelectScene,
@@ -54,12 +70,14 @@ export function PlanqueScreen({
   }
 
   const handleEnterClick = () => {
+    sfxService.playUiTap()
     setSpeakingChunkId(null)
     onEnterArena()
   }
 
   const handleSceneSwitch = (nextSceneId: SceneId) => {
     if (nextSceneId === sceneConfig.id) return
+    sfxService.playUiTap()
     audioService.stopSpeaking()
     setSpeakingChunkId(null)
     onSelectScene(nextSceneId)
@@ -77,7 +95,7 @@ export function PlanqueScreen({
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0F]/85 via-[#0A0A0F]/72 to-[#0A0A0F]/96" />
       </div>
 
-      {/* Top Header: Quick Scene Switcher (GLEIS 7 | ICE 2A | HÔTEL 2B | CAFÉ 3) + API Key Trigger */}
+      {/* Top Header: Quick Scene Switcher + Discreet Utilities (?, Mute SFX, API Key) */}
       <header className="space-y-2">
         <div className="flex items-center justify-between gap-1.5">
           <div
@@ -106,21 +124,60 @@ export function PlanqueScreen({
             })}
           </div>
 
-          <button
-            id="btn-open-api-modal"
-            type="button"
-            onClick={onOpenApiModal}
-            aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
-            title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
-            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span
-              className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
-                hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              id="btn-open-onboarding"
+              type="button"
+              onClick={() => {
+                sfxService.playUiTap()
+                onOpenOnboarding()
+              }}
+              aria-label="Guide rapide"
+              title="Guide rapide"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              id="btn-toggle-sfx-mute"
+              type="button"
+              onClick={onToggleSfxMute}
+              aria-pressed={sfxMuted}
+              aria-label={sfxMuted ? 'Activer les effets sonores' : 'Couper les effets sonores'}
+              title={sfxMuted ? 'SFX coupés' : 'SFX actifs'}
+              className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                sfxMuted
+                  ? 'border-white/[0.06] bg-white/[0.02] text-slate-500 hover:text-slate-300'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200'
               }`}
-            />
-          </button>
+            >
+              {sfxMuted ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              id="btn-open-api-modal"
+              type="button"
+              onClick={() => {
+                sfxService.playUiTap()
+                onOpenApiModal()
+              }}
+              aria-label={hasApiKey ? 'Clés API configurées' : 'Configurer les clés API'}
+              title={hasApiKey ? 'Clés API actives' : 'Clé API Gemini requise'}
+              className="relative flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-200"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span
+                className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
+                  hasApiKey ? 'bg-sky-400' : 'bg-amber-400'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
