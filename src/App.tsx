@@ -6,6 +6,7 @@ import { AutopsieScreen } from './components/AutopsieScreen'
 import { CicatricesModal } from './components/CicatricesModal'
 import { OnboardingModal } from './components/OnboardingModal'
 import { PlanqueScreen } from './components/PlanqueScreen'
+import { SceneTransition } from './components/SceneTransition'
 import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
 import { audioService, type VoicePersona } from './services/audioService'
 import { GeminiServiceError, generateNpcTurn } from './services/geminiService'
@@ -96,6 +97,7 @@ export default function App() {
   // Async & terminal transitions
   const [isLoading, setIsLoading] = useState(false)
   const [isClosingBeat, setIsClosingBeat] = useState(false)
+  const [transitionScene, setTransitionScene] = useState<{ id: SceneId; key: number } | null>(null)
   const [apiError, setApiError] = useState<{ message: string; isAuthError: boolean } | null>(null)
   const [lastFailedInput, setLastFailedInput] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<'victory' | 'defeat'>('defeat')
@@ -109,6 +111,14 @@ export default function App() {
   const closingTimeoutRef = useRef<number | null>(null)
   const scarSfxTimeoutRef = useRef<number | null>(null)
 
+  const triggerSceneTransition = useCallback((sceneId: SceneId) => {
+    setTransitionScene({ id: sceneId, key: Date.now() })
+  }, [])
+
+  const handleCompleteTransition = useCallback(() => {
+    setTransitionScene(null)
+  }, [])
+
   useEffect(() => {
     isBulletTimeRef.current = isBulletTimeActive
     audioService.setBulletTimeFilter(isBulletTimeActive)
@@ -120,8 +130,13 @@ export default function App() {
 
   useEffect(() => {
     isChronoPausedRef.current =
-      screen !== 'arene' || isLoading || apiError !== null || isClosingBeat || isApiModalOpen
-  }, [screen, isLoading, apiError, isClosingBeat, isApiModalOpen])
+      screen !== 'arene' ||
+      isLoading ||
+      apiError !== null ||
+      isClosingBeat ||
+      isApiModalOpen ||
+      transitionScene !== null
+  }, [screen, isLoading, apiError, isClosingBeat, isApiModalOpen, transitionScene])
 
   useEffect(() => {
     runScarsRef.current = runScars
@@ -240,8 +255,9 @@ export default function App() {
       setLastFailedInput(null)
       setDefeatReason(null)
       setScreen('arene')
+      triggerSceneTransition(sceneId)
     },
-    [activeSceneId, speakNpcLine],
+    [activeSceneId, speakNpcLine, triggerSceneTransition],
   )
 
   // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
@@ -515,15 +531,18 @@ export default function App() {
 
   const handleBranchToScene2A = useCallback(() => {
     openPlanqueForScene('scene_2a_ice')
-  }, [openPlanqueForScene])
+    triggerSceneTransition('scene_2a_ice')
+  }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleBranchToScene2B = useCallback(() => {
     openPlanqueForScene('scene_2b_hotel')
-  }, [openPlanqueForScene])
+    triggerSceneTransition('scene_2b_hotel')
+  }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleBranchToScene3 = useCallback(() => {
     openPlanqueForScene('scene_3_cafe')
-  }, [openPlanqueForScene])
+    triggerSceneTransition('scene_3_cafe')
+  }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleRestartAct1 = useCallback(() => {
     setAct1Journey({
@@ -533,7 +552,8 @@ export default function App() {
       scene3Outcome: null,
     })
     openPlanqueForScene('scene_1_gleis_7')
-  }, [openPlanqueForScene])
+    triggerSceneTransition('scene_1_gleis_7')
+  }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleMarkScarMastered = useCallback((scarId: string) => {
     const updated = removeStoredScar(scarId)
@@ -684,6 +704,14 @@ export default function App() {
         />
 
         <OnboardingModal isOpen={isOnboardingOpen} onFinish={handleFinishOnboarding} />
+
+        {transitionScene && (
+          <SceneTransition
+            key={transitionScene.key}
+            scene={getSceneConfig(transitionScene.id)}
+            onComplete={handleCompleteTransition}
+          />
+        )}
       </div>
     </div>
   )
