@@ -107,6 +107,7 @@ export default function App() {
   const isChronoPausedRef = useRef(false)
   const runScarsRef = useRef<StoredScar[]>(runScars)
   const closingTimeoutRef = useRef<number | null>(null)
+  const scarSfxTimeoutRef = useRef<number | null>(null)
 
   useEffect(() => {
     isBulletTimeRef.current = isBulletTimeActive
@@ -131,7 +132,11 @@ export default function App() {
       if (closingTimeoutRef.current !== null) {
         window.clearTimeout(closingTimeoutRef.current)
       }
+      if (scarSfxTimeoutRef.current !== null) {
+        window.clearTimeout(scarSfxTimeoutRef.current)
+      }
       audioService.stopAll()
+      sfxService.stopAllActive()
     }
   }, [])
 
@@ -158,6 +163,10 @@ export default function App() {
 
   const finalizeRun = useCallback(
     (finalOutcome: 'victory' | 'defeat', reason: DefeatReason, scarsToSave: StoredScar[]) => {
+      if (scarSfxTimeoutRef.current !== null) {
+        window.clearTimeout(scarSfxTimeoutRef.current)
+        scarSfxTimeoutRef.current = null
+      }
       audioService.stopAll()
       setIsNpcSpeaking(false)
       setIsBulletTimeActive(false)
@@ -188,6 +197,10 @@ export default function App() {
         window.clearTimeout(closingTimeoutRef.current)
         closingTimeoutRef.current = null
       }
+      if (scarSfxTimeoutRef.current !== null) {
+        window.clearTimeout(scarSfxTimeoutRef.current)
+        scarSfxTimeoutRef.current = null
+      }
 
       if (sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel') {
         setStoredAct1Branch(sceneId)
@@ -197,7 +210,8 @@ export default function App() {
       const scene = getSceneConfig(sceneId)
       const opening = pickOpeningTurn(sceneId)
 
-      // Unlock Web Audio API & TTS synchronously inside the user's click gesture
+      // Unlock Web Audio API (ambience + SFX) & TTS synchronously inside the user's click gesture
+      sfxService.unlock()
       audioService.startStationAmbience()
       audioService.setBulletTimeFilter(false)
       speakNpcLine(opening.dialogue_de, scene.voicePersona, true)
@@ -376,6 +390,7 @@ export default function App() {
         ])
 
         let updatedRunScars = runScarsRef.current
+        let newScarCreated = false
         if (response.scar_detected.triggered && response.scar_detected.native_upgrade_de) {
           const newScar: StoredScar = {
             id: `scar-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -392,12 +407,28 @@ export default function App() {
           if (!alreadyHasUpgrade) {
             updatedRunScars = [...updatedRunScars, newScar].slice(-2)
             setRunScars(updatedRunScars)
+            newScarCreated = true
           }
         }
 
         const nextSuspicion = Math.max(0, Math.min(100, suspicion + response.suspicion_delta))
         if (response.suspicion_delta > 0) {
           setSuspicionSpikeKey((prev) => prev + 1)
+        }
+
+        // Play tense scar cue (spaced by 320ms if it immediately follows playTensionHit)
+        if (newScarCreated) {
+          if (scarSfxTimeoutRef.current !== null) {
+            window.clearTimeout(scarSfxTimeoutRef.current)
+          }
+          if (response.suspicion_delta > 0) {
+            scarSfxTimeoutRef.current = window.setTimeout(() => {
+              scarSfxTimeoutRef.current = null
+              sfxService.playDefeat()
+            }, 320)
+          } else {
+            sfxService.playDefeat()
+          }
         }
 
         // Speak NPC's new line automatically in de-DE with scene persona
@@ -511,15 +542,14 @@ export default function App() {
   }, [])
 
   const handleToggleSfxMute = useCallback(() => {
-    setSfxMuted((prev) => {
-      const next = !prev
-      sfxService.setMuted(next)
-      if (!next) {
-        sfxService.playUiTap()
-      }
-      return next
-    })
-  }, [])
+    const next = !sfxMuted
+    setSfxMuted(next)
+    sfxService.setMuted(next)
+    if (!next) {
+      sfxService.unlock()
+      sfxService.playUiTap()
+    }
+  }, [sfxMuted])
 
   const handleFinishOnboarding = useCallback(() => {
     setOnboardingSeen(true)

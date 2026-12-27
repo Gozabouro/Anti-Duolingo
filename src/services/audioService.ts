@@ -12,6 +12,8 @@
  *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
  */
 
+import { sfxService } from './sfxService'
+
 export type VoicePersona = 'male' | 'male_conductor' | 'male_barista' | 'female'
 
 export interface SpeakOptions {
@@ -732,6 +734,7 @@ class TapToTalkEngine {
     this.lastMicStoppedAt = Date.now()
     this.isListening = false
     this.recognition = null
+    sfxService.setMicActive(false)
     this.callbacks.onListeningChange?.(false)
 
     if (emitResult && this.shouldEmitResult && !this.hasEmittedFinal) {
@@ -790,6 +793,9 @@ class TapToTalkEngine {
     this.isListening = false
     const currentSessionId = ++this.sessionId
 
+    // Suspend SFX immediately so Android microphone never picks up UI/tension sounds
+    sfxService.setMicActive(true)
+
     this.callbacks = callbacks
     this.latestTranscript = ''
     this.shouldEmitResult = true
@@ -804,6 +810,7 @@ class TapToTalkEngine {
     recognition.onstart = () => {
       if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
       this.isListening = true
+      sfxService.setMicActive(true)
       this.callbacks.onListeningChange?.(true)
     }
 
@@ -841,6 +848,7 @@ class TapToTalkEngine {
 
       this.lastMicStoppedAt = Date.now()
       this.isListening = false
+      sfxService.setMicActive(false)
       this.callbacks.onListeningChange?.(false)
 
       if (event.error === 'aborted') {
@@ -883,6 +891,7 @@ class TapToTalkEngine {
       this.abortExistingRecognition()
       this.isListening = false
       this.shouldEmitResult = false
+      sfxService.setMicActive(false)
       this.callbacks.onListeningChange?.(false)
       this.callbacks.onError?.('Impossible de démarrer le micro. Réessayez.')
       return false
@@ -892,6 +901,7 @@ class TapToTalkEngine {
   stop(): void {
     this.lastMicStoppedAt = Date.now()
     this.isListening = false
+    sfxService.setMicActive(false)
     this.callbacks.onListeningChange?.(false)
 
     if (!this.recognition) {
@@ -926,6 +936,7 @@ class TapToTalkEngine {
     this.shouldEmitResult = false
     this.hasEmittedFinal = false
     this.latestTranscript = ''
+    sfxService.setMicActive(false)
 
     if (this.isListening) {
       this.isListening = false
