@@ -448,8 +448,9 @@ export class ElevenLabsTTSProvider implements TTSProvider {
           signal: controller.signal,
         })
 
-        // Optional local-dev fallback if /api/tts is not mounted (404) or unset (503) and a local key is present
-        if ((response.status === 404 || response.status === 503) && this.apiKey) {
+        // Direct client-key fallback is strictly DEV-only; production uses /api/tts exclusively
+        const allowDevDirectFallback = Boolean(import.meta.env.DEV && this.apiKey)
+        if ((response.status === 404 || response.status === 503) && allowDevDirectFallback) {
           response = await fetch(
             `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
             {

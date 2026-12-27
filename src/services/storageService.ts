@@ -4,12 +4,20 @@ const STORAGE_KEYS = {
   apiKey: 'gleis7_gemini_api_key',
   elevenLabsApiKey: 'elevenlabs_api_key',
   playMode: 'gleis7_play_mode',
-  scars: 'gleis7_scars_v1',
-  masteredScarsCount: 'gleis7_mastered_scars_count_v1',
+  scarsStateV2: 'gleis7_scars_state_v2',
+  // Legacy v1 keys (read-only fallback for transparent migration into scarsStateV2)
+  legacyScarsV1: 'gleis7_scars_v1',
+  legacyMasteredV1: 'gleis7_mastered_scars_count_v1',
   lastAct1Branch: 'gleis7_last_act1_branch_v1',
   sfxMuted: 'gleis7_sfx_muted_v1',
   onboardingSeen: 'onboarding_seen',
 } as const
+
+interface ScarsStateV2 {
+  version: 2
+  scars: StoredScar[]
+  masteredCount: number
+}
 
 const VALID_SCENE_IDS = new Set<SceneId>([
   'scene_1_gleis_7',
@@ -39,6 +47,64 @@ function isValidStoredScar(item: unknown): item is StoredScar {
     record.native_upgrade_de.trim().length > 0 &&
     typeof record.context_fr === 'string'
   )
+}
+
+function readScarsStateV2(): ScarsStateV2 {
+  try {
+    const rawV2 = localStorage.getItem(STORAGE_KEYS.scarsStateV2)
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as unknown
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>
+        if (record.version === 2 && Array.isArray(record.scars)) {
+          const validScars = record.scars.filter(isValidStoredScar)
+          const masteredCount =
+            typeof record.masteredCount === 'number' &&
+            Number.isFinite(record.masteredCount) &&
+            record.masteredCount > 0
+              ? Math.floor(record.masteredCount)
+              : 0
+          return { version: 2, scars: validScars, masteredCount }
+        }
+      }
+    }
+
+    // Transparent migration from legacy v1 keys
+    const rawLegacyScars = localStorage.getItem(STORAGE_KEYS.legacyScarsV1)
+    const rawLegacyMastered = localStorage.getItem(STORAGE_KEYS.legacyMasteredV1)
+    let migratedScars: StoredScar[] = []
+    if (rawLegacyScars) {
+      try {
+        const parsedLegacy = JSON.parse(rawLegacyScars) as unknown
+        if (Array.isArray(parsedLegacy)) {
+          migratedScars = parsedLegacy.filter(isValidStoredScar)
+        }
+      } catch {
+        migratedScars = []
+      }
+    }
+    const parsedMastered = rawLegacyMastered ? Number.parseInt(rawLegacyMastered, 10) : 0
+    const migratedMastered =
+      Number.isFinite(parsedMastered) && parsedMastered > 0 ? parsedMastered : 0
+
+    const migratedState: ScarsStateV2 = {
+      version: 2,
+      scars: migratedScars,
+      masteredCount: migratedMastered,
+    }
+
+    if (rawLegacyScars !== null || rawLegacyMastered !== null) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.scarsStateV2, JSON.stringify(migratedState))
+      } catch {
+        // Ignore migration write failure; state is still returned cleanly
+      }
+    }
+
+    return migratedState
+  } catch {
+    return { version: 2, scars: [], masteredCount: 0 }
+  }
 }
 
 export function getStoredApiKey(): string {
@@ -104,95 +170,15 @@ export function setStoredPlayMode(mode: PlayMode): boolean {
 }
 
 export function getStoredScars(): StoredScar[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.scars)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(isValidStoredScar)
-  } catch {
-    return []
-  }
-}
-
-export function saveRunScars(
-  newScars: StoredScar[],
-  currentFallback?: StoredScar[],
-): { ok: boolean; scars: StoredScar[] } {
-  const existing = currentFallback ?? getStoredScars()
-  const validIncoming = newScars.filter(isValidStoredScar)
-  if (validIncoming.length === 0) {
-    return { ok: true, scars: existing }
-  }
-
-  const merged = [...validIncoming, ...existing]
-  const seenUpgrades = new Set<string>()
-  const deduplicated: StoredScar[] = []
-
-  for (const scar of merged) {
-    const key = scar.native_upgrade_de.trim().toLowerCase()
-    if (!key || seenUpgrades.has(key)) continue
-    seenUpgrades.add(key)
-    deduplicated.push(scar)
-    if (deduplicated.length >= 12) break
-  }
-
-  try {
-    localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(deduplicated))
-    return { ok: true, scars: deduplicated }
-  } catch {
-    // Preserve previous state on write failure so React UI never desynchronizes
-    return { ok: false, scars: existing }
-  }
+  return readScarsStateV2().scars
 }
 
 export function getMasteredScarsCount(): number {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.masteredScarsCount)
-    const parsed = raw ? Number.parseInt(raw, 10) : 0
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
-  } catch {
-    return 0
-  }
-}
-
-export function removeStoredScarsByIds(
-  scarIds: string[],
-  currentFallback?: StoredScar[],
-): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
-  const existing = currentFallback ?? getStoredScars()
-  const prevMastered = getMasteredScarsCount()
-  if (scarIds.length === 0) {
-    return { ok: true, scars: existing, masteredCount: prevMastered }
-  }
-
-  const idSet = new Set(scarIds)
-  const filtered = existing.filter((scar) => !idSet.has(scar.id))
-  const removedCount = existing.length - filtered.length
-  if (removedCount === 0) {
-    return { ok: true, scars: existing, masteredCount: prevMastered }
-  }
-
-  const nextMastered = prevMastered + removedCount
-  try {
-    localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(filtered))
-    localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
-    return { ok: true, scars: filtered, masteredCount: nextMastered }
-  } catch {
-    // Preserve previous state on storage write failure
-    return { ok: false, scars: existing, masteredCount: prevMastered }
-  }
-}
-
-export function removeStoredScar(
-  scarId: string,
-  currentFallback?: StoredScar[],
-): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
-  return removeStoredScarsByIds([scarId], currentFallback)
+  return readScarsStateV2().masteredCount
 }
 
 /**
- * Atomically apply both scar additions and mastered_scar_ids removals in a single localStorage write.
+ * Truly atomic update of scars + masteredCount in a SINGLE versioned localStorage.setItem write.
  * Preserves previous React state if localStorage.setItem fails.
  */
 export function updateStoredScarsAtomic({
@@ -204,8 +190,9 @@ export function updateStoredScarsAtomic({
   removeScarIds?: string[]
   currentFallback?: StoredScar[]
 }): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
-  const existing = currentFallback ?? getStoredScars()
-  const prevMastered = getMasteredScarsCount()
+  const currentState = readScarsStateV2()
+  const existing = currentFallback ?? currentState.scars
+  const prevMastered = currentState.masteredCount
 
   const removeSet = new Set(removeScarIds)
   const afterRemoval =
@@ -230,15 +217,40 @@ export function updateStoredScarsAtomic({
   }
 
   const nextMastered = prevMastered + removedCount
+  const nextState: ScarsStateV2 = {
+    version: 2,
+    scars: deduplicated,
+    masteredCount: nextMastered,
+  }
+
   try {
-    localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(deduplicated))
-    if (removedCount > 0) {
-      localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
-    }
+    localStorage.setItem(STORAGE_KEYS.scarsStateV2, JSON.stringify(nextState))
     return { ok: true, scars: deduplicated, masteredCount: nextMastered }
   } catch {
     return { ok: false, scars: existing, masteredCount: prevMastered }
   }
+}
+
+export function saveRunScars(
+  newScars: StoredScar[],
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[] } {
+  const result = updateStoredScarsAtomic({ addScars: newScars, currentFallback })
+  return { ok: result.ok, scars: result.scars }
+}
+
+export function removeStoredScarsByIds(
+  scarIds: string[],
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
+  return updateStoredScarsAtomic({ removeScarIds: scarIds, currentFallback })
+}
+
+export function removeStoredScar(
+  scarId: string,
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
+  return updateStoredScarsAtomic({ removeScarIds: [scarId], currentFallback })
 }
 
 export function getStoredAct1BranchResult(): Act1BranchResult | null {
@@ -247,7 +259,6 @@ export function getStoredAct1BranchResult(): Act1BranchResult | null {
     if (!raw) {
       return memoryAct1BranchResult ?? null
     }
-    // Backward compatibility with legacy plain string values ('scene_2a_ice' | 'scene_2b_hotel')
     if (raw === 'scene_2a_ice' || raw === 'scene_2b_hotel') {
       return { sceneId: raw, outcome: 'victory' }
     }
@@ -266,10 +277,6 @@ export function getStoredAct1BranchResult(): Act1BranchResult | null {
   }
 }
 
-/**
- * Persist or explicitly clear (`null`) the Act 1 branch result.
- * Passing `null` removes the key from localStorage so full Act 1 restarts reset cleanly.
- */
 export function setStoredAct1BranchResult(result: Act1BranchResult | null): boolean {
   memoryAct1BranchResult = result
   try {

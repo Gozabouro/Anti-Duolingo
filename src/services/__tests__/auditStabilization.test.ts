@@ -16,10 +16,12 @@ import {
   validateAndParseLLMResponse,
 } from '../geminiService'
 import {
+  getMasteredScarsCount,
   getStoredAct1BranchResult,
   getStoredScars,
   saveRunScars,
   setStoredAct1BranchResult,
+  updateStoredScarsAtomic,
 } from '../storageService'
 import type { LLMTurnResponse, StoredScar } from '../../types/game'
 
@@ -106,6 +108,7 @@ function makeValidPayload(overrides: Record<string, unknown> = {}): Record<strin
     risky_chunk_hint_fr: 'Dire que votre sac est ici',
     suspicion_delta: -10,
     scene_status: 'ongoing',
+    objective_resolved: false,
     scar_detected: {
       triggered: false,
       player_attempt: '',
@@ -130,6 +133,7 @@ describe('Gemini strict JSON validation (P0-06)', () => {
     )
     expect(parsed.dialogue_de).toBe('Wo ist Ihre Tasche?')
     expect(parsed.suspicion_delta).toBe(-10)
+    expect(parsed.objective_resolved).toBe(false)
     expect(parsed.scar_detected.triggered).toBe(false)
     expect(parsed.mastered_scar_ids).toEqual(['scar-1'])
   })
@@ -178,14 +182,19 @@ describe('Gemini strict JSON validation (P0-06)', () => {
  * ========================================================================== */
 
 describe('Deterministic victory rule (P0-08)', () => {
-  it('blocks victory before 2 valid turns and allows it at turn >= 2', () => {
-    const victoryTurn = validateAndParseLLMResponse(
-      makeValidPayload({ scene_status: 'victory' }),
+  it('blocks victory before 2 valid turns or when objective_resolved is false', () => {
+    const unresolvedVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', objective_resolved: false }),
+    ) as LLMTurnResponse
+    expect(enforceTurnRules(unresolvedVictory, 3, 20).scene_status).toBe('ongoing')
+
+    const resolvedVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', objective_resolved: true }),
     ) as LLMTurnResponse
 
-    expect(enforceTurnRules(victoryTurn, 1).scene_status).toBe('ongoing')
-    expect(enforceTurnRules(victoryTurn, 2).scene_status).toBe('victory')
-    expect(enforceTurnRules(victoryTurn, 3).scene_status).toBe('victory')
+    expect(enforceTurnRules(resolvedVictory, 1, 20).scene_status).toBe('ongoing')
+    expect(enforceTurnRules(resolvedVictory, 2, 20).scene_status).toBe('victory')
+    expect(enforceTurnRules(resolvedVictory, 3, 20).scene_status).toBe('victory')
   })
 })
 
@@ -427,20 +436,23 @@ describe('Counter-audit edge cases', () => {
     )
   })
 
-  it('(b) blocks victory in enforceTurnRules if suspicion_delta > 0 or resulting suspicion >= 75', () => {
+  it('(b) blocks victory in enforceTurnRules if suspicion_delta > 0, resulting suspicion >= 65, or objective_resolved is false', () => {
     const positiveDeltaVictory = validateAndParseLLMResponse(
-      makeValidPayload({ scene_status: 'victory', suspicion_delta: 10 }),
+      makeValidPayload({ scene_status: 'victory', objective_resolved: true, suspicion_delta: 10 }),
     )
-    // Even at turn 3 with low suspicion, a positive suspicion_delta MUST block victory
     expect(enforceTurnRules(positiveDeltaVictory, 3, 20).scene_status).toBe('ongoing')
 
-    // Even with negative/zero delta, resulting suspicion >= 75 MUST block victory
     const highSuspicionVictory = validateAndParseLLMResponse(
-      makeValidPayload({ scene_status: 'victory', suspicion_delta: -5 }),
+      makeValidPayload({ scene_status: 'victory', objective_resolved: true, suspicion_delta: -5 }),
     )
     expect(enforceTurnRules(highSuspicionVictory, 3, 80).scene_status).toBe('ongoing')
 
-    // Valid victory at turn >= 2 with non-positive delta and resulting suspicion < 75 passes
+    const unresolvedVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', objective_resolved: false, suspicion_delta: -5 }),
+    )
+    expect(enforceTurnRules(unresolvedVictory, 3, 20).scene_status).toBe('ongoing')
+
+    // Valid victory at turn >= 2 with objective_resolved: true, non-positive delta, and suspicion < 65 passes
     expect(enforceTurnRules(highSuspicionVictory, 3, 40).scene_status).toBe('victory')
   })
 
@@ -476,7 +488,6 @@ describe('Counter-audit edge cases', () => {
 
     instances[0]?.emitTranscript('Moment, bitte!', true)
 
-    // Calling stop() throws -> engine must explicitly call abort(), clean up, and reset micActive
     engine.stop()
 
     expect(instances[0]?.stopCalls).toBe(1)
@@ -486,8 +497,8 @@ describe('Counter-audit edge cases', () => {
     expect(finalResults).toEqual(['Moment, bitte!'])
   })
 
-  it('(d) synthesizes a fallback Scar automatically when suspicion_delta >= 15 and Gemini omitted scar_detected', () => {
-    const turn = validateAndParseLLMResponse(
+  it('(d) ensureScarOnError never copies safe_chunk_de and only synthesizes a Scar from explicit correction_de', () => {
+    const turnWithoutCorrection = validateAndParseLLMResponse(
       makeValidPayload({
         dialogue_de: 'Kein Geld? Kein Kaffee!',
         safe_chunk_de: 'Moment, ich hole Geld!',
@@ -501,28 +512,118 @@ describe('Counter-audit edge cases', () => {
       }),
     )
 
-    const enriched = ensureScarOnError(turn, 'Ich habe kein Geld')
+    // Without correction_de, safe_chunk_de (for the NEXT turn) MUST NOT be turned into a Scar
+    const untouched = ensureScarOnError(turnWithoutCorrection, 'Ich habe kein Geld')
+    expect(untouched.scar_detected.triggered).toBe(false)
+
+    // With explicit correction_de, Scar is synthesized from correction_de
+    const turnWithCorrection = validateAndParseLLMResponse(
+      makeValidPayload({
+        dialogue_de: 'Auf Deutsch, bitte!',
+        safe_chunk_de: 'Einen Kaffee, bitte.',
+        correction_de: 'Ich möchte einen Kaffee, bitte.',
+        suspicion_delta: 25,
+        scar_detected: {
+          triggered: false,
+          player_attempt: '',
+          native_upgrade_de: '',
+          context_fr: '',
+        },
+      }),
+    )
+    const enriched = ensureScarOnError(turnWithCorrection, 'Je veux un café')
     expect(enriched.scar_detected.triggered).toBe(true)
-    expect(enriched.scar_detected.player_attempt).toBe('Ich habe kein Geld')
-    expect(enriched.scar_detected.native_upgrade_de).toBe('Moment, ich hole Geld!')
+    expect(enriched.scar_detected.native_upgrade_de).toBe('Ich möchte einen Kaffee, bitte.')
   })
 
-  it('(e) enforces 30%/65% tension thresholds and Act 1 voice whitelist including Liam for Lukas', () => {
+  it('(e) enforces 30%/65% tension thresholds, independent ICE/Café objective guards, and voice whitelist', () => {
     expect(getTensionLevel(29)).toBe('calm')
     expect(getTensionLevel(30)).toBe('suspicious')
     expect(getTensionLevel(64)).toBe('suspicious')
     expect(getTensionLevel(65)).toBe('hostile')
 
-    // Resulting suspicion 65 blocks victory under new hostile threshold
-    const turn = validateAndParseLLMResponse(
-      makeValidPayload({ scene_status: 'victory', suspicion_delta: 0 }),
+    const resolvedVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', objective_resolved: true, suspicion_delta: 0 }),
     )
-    expect(enforceTurnRules(turn, 3, 65).scene_status).toBe('ongoing')
+    expect(enforceTurnRules(resolvedVictory, 3, 65).scene_status).toBe('ongoing')
 
-    // Lukas uses universal Liam voiceId and is in the server whitelist
+    // Independent ICE 942 guard: "kein Akku" without resolution keyword blocks victory even if Gemini said victory
+    expect(
+      enforceTurnRules(resolvedVictory, 3, 25, 'scene_2a_ice', 'Ich habe keinen Akku.').scene_status,
+    ).toBe('ongoing')
+    // With resolution keyword ("Pass"), victory is allowed
+    expect(
+      enforceTurnRules(
+        resolvedVictory,
+        3,
+        25,
+        'scene_2a_ice',
+        'Ich habe keinen Akku, hier ist mein Pass!',
+      ).scene_status,
+    ).toBe('victory')
+
+    // Independent Café Mitte guard: "kein Geld" without solution blocks victory
+    expect(
+      enforceTurnRules(resolvedVictory, 3, 25, 'scene_3_cafe', 'Ich habe kein Geld.').scene_status,
+    ).toBe('ongoing')
+    // With resolution keyword ("Karte" / "Geldautomat"), victory is allowed
+    expect(
+      enforceTurnRules(
+        resolvedVictory,
+        3,
+        25,
+        'scene_3_cafe',
+        'Kein Geld, ich gehe zum Geldautomat!',
+      ).scene_status,
+    ).toBe('victory')
+
     expect(ELEVENLABS_VOICE_IDS.male_barista).toBe('TX3LPaxmHKxFdv7VOQHJ')
     expect(ALLOWED_ELEVENLABS_VOICE_IDS.has('TX3LPaxmHKxFdv7VOQHJ')).toBe(true)
     expect(ALLOWED_ELEVENLABS_VOICE_IDS.has('unauthorized-voice')).toBe(false)
+  })
+
+  it('(f) performs a single atomic localStorage.setItem write in updateStoredScarsAtomic and migrates v1 keys', () => {
+    const mem = createMemoryStorage()
+    const setItemSpy = vi.spyOn(mem, 'setItem')
+    vi.stubGlobal('localStorage', mem)
+
+    const legacyScar: StoredScar = {
+      id: 'scar-legacy-1',
+      sceneId: 'scene_1_gleis_7',
+      createdAt: 1700000001000,
+      player_attempt: 'je cherche sac',
+      native_upgrade_de: 'Ich suche meine Tasche.',
+      context_fr: 'Sac',
+    }
+    mem.setItem('gleis7_scars_v1', JSON.stringify([legacyScar]))
+    mem.setItem('gleis7_mastered_scars_count_v1', '2')
+    setItemSpy.mockClear()
+
+    // Reading transparently migrates v1 -> v2
+    expect(getStoredScars()).toEqual([legacyScar])
+    expect(getMasteredScarsCount()).toBe(2)
+
+    setItemSpy.mockClear()
+
+    // Simultaneously add a new scar and master the legacy scar -> MUST be 1 single localStorage.setItem call
+    const incomingScar: StoredScar = {
+      id: 'scar-new-2',
+      sceneId: 'scene_2a_ice',
+      createdAt: 1700000009000,
+      player_attempt: 'pas de batterie',
+      native_upgrade_de: 'Ich habe keinen Akku.',
+      context_fr: 'Batterie',
+    }
+    const atomic = updateStoredScarsAtomic({
+      addScars: [incomingScar],
+      removeScarIds: ['scar-legacy-1'],
+    })
+
+    expect(atomic.ok).toBe(true)
+    expect(atomic.scars).toEqual([incomingScar])
+    expect(atomic.masteredCount).toBe(3)
+    expect(setItemSpy).toHaveBeenCalledTimes(1)
+    expect(setItemSpy).toHaveBeenCalledWith('gleis7_scars_state_v2', expect.any(String))
   })
 })
 

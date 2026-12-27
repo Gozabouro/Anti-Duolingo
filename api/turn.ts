@@ -54,6 +54,85 @@ function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseStrictHistory(raw: unknown): DialogueTurnRecord[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return null
+  const sliced = raw.slice(-MAX_HISTORY_ENTRIES)
+  const validated: DialogueTurnRecord[] = []
+
+  for (const item of sliced) {
+    if (!isPlainObject(item)) return null
+    if (item.role !== 'user' && item.role !== 'model') return null
+    if (typeof item.text !== 'string' || item.text.length > 1000) return null
+    if (item.rawResponse !== undefined && !isPlainObject(item.rawResponse)) return null
+
+    validated.push({
+      role: item.role,
+      text: item.text,
+      ...(item.rawResponse
+        ? { rawResponse: item.rawResponse as unknown as DialogueTurnRecord['rawResponse'] }
+        : {}),
+    })
+  }
+  return validated
+}
+
+function parseStrictActiveScars(raw: unknown): StoredScar[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return null
+  const sliced = raw.slice(0, 12)
+  const validated: StoredScar[] = []
+
+  for (const item of sliced) {
+    if (!isPlainObject(item)) return null
+    if (typeof item.id !== 'string' || !item.id.trim() || item.id.length > 120) return null
+    if (typeof item.sceneId !== 'string' || !VALID_SCENE_IDS.has(item.sceneId as SceneId)) {
+      return null
+    }
+    if (typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt) || item.createdAt < 0) {
+      return null
+    }
+    if (
+      typeof item.player_attempt !== 'string' ||
+      typeof item.native_upgrade_de !== 'string' ||
+      !item.native_upgrade_de.trim() ||
+      typeof item.context_fr !== 'string'
+    ) {
+      return null
+    }
+
+    validated.push({
+      id: item.id.trim(),
+      sceneId: item.sceneId as SceneId,
+      createdAt: item.createdAt,
+      player_attempt: item.player_attempt.slice(0, 300),
+      native_upgrade_de: item.native_upgrade_de.trim().slice(0, 300),
+      context_fr: item.context_fr.slice(0, 300),
+    })
+  }
+  return validated
+}
+
+function parseStrictBranchResult(
+  raw: unknown,
+): { ok: true; value: Act1BranchResult | null } | { ok: false } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: null }
+  }
+  if (!isPlainObject(raw)) return { ok: false }
+  if (raw.sceneId !== 'scene_2a_ice' && raw.sceneId !== 'scene_2b_hotel') {
+    return { ok: false }
+  }
+  if (raw.outcome !== 'victory' && raw.outcome !== 'defeat') {
+    return { ok: false }
+  }
+  return { ok: true, value: { sceneId: raw.sceneId, outcome: raw.outcome } }
+}
+
 export default async function handler(
   req: VercelNodeRequest,
   res: VercelNodeResponse,
@@ -85,16 +164,6 @@ export default async function handler(
       return
     }
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim()
-    if (!apiKey) {
-      console.error('[api/turn] MISSING_ENV: process.env.GEMINI_API_KEY is not configured')
-      sendJson(res, 503, {
-        error: 'Clé serveur GEMINI_API_KEY non configurée sur Vercel.',
-        code: 'MISSING_GEMINI_API_KEY',
-      })
-      return
-    }
-
     const bodyResult = await readJsonBody(req, MAX_PAYLOAD_BYTES)
     if (!bodyResult.ok) {
       sendJson(res, bodyResult.status, { error: bodyResult.error, code: bodyResult.code })
@@ -121,20 +190,37 @@ export default async function handler(
       return
     }
 
-    const history: DialogueTurnRecord[] = Array.isArray(body.history)
-      ? (body.history.slice(-MAX_HISTORY_ENTRIES) as DialogueTurnRecord[])
-      : []
+    const history = parseStrictHistory(body.history)
+    if (history === null) {
+      sendJson(res, 400, { error: 'Historique de conversation invalide.', code: 'INVALID_HISTORY' })
+      return
+    }
 
-    const activeScars: StoredScar[] = Array.isArray(body.activeScars)
-      ? (body.activeScars.slice(0, 12) as StoredScar[])
-      : []
+    const activeScars = parseStrictActiveScars(body.activeScars)
+    if (activeScars === null) {
+      sendJson(res, 400, { error: 'Liste activeScars invalide.', code: 'INVALID_ACTIVE_SCARS' })
+      return
+    }
 
-    const previousBranchResult: Act1BranchResult | null =
-      body.previousBranchResult &&
-      typeof body.previousBranchResult === 'object' &&
-      !Array.isArray(body.previousBranchResult)
-        ? (body.previousBranchResult as Act1BranchResult)
-        : null
+    const branchResultParsed = parseStrictBranchResult(body.previousBranchResult)
+    if (!branchResultParsed.ok) {
+      sendJson(res, 400, {
+        error: 'Champ previousBranchResult invalide.',
+        code: 'INVALID_BRANCH_RESULT',
+      })
+      return
+    }
+    const previousBranchResult = branchResultParsed.value
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      console.error('[api/turn] MISSING_ENV: process.env.GEMINI_API_KEY is not configured')
+      sendJson(res, 503, {
+        error: 'Clé serveur GEMINI_API_KEY non configurée sur Vercel.',
+        code: 'MISSING_GEMINI_API_KEY',
+      })
+      return
+    }
 
     const currentSuspicion =
       typeof body.currentSuspicion === 'number' && Number.isFinite(body.currentSuspicion)
@@ -257,7 +343,13 @@ export default async function handler(
             .replace(/\s*```$/, '')
           const parsed = JSON.parse(cleaned) as unknown
           const validated = validateAndParseLLMResponse(parsed, allowedScarIds)
-          const ruled = enforceTurnRules(validated, turnNumber, currentSuspicion)
+          const ruled = enforceTurnRules(
+            validated,
+            turnNumber,
+            currentSuspicion,
+            sceneId,
+            trimmedPlayerText,
+          )
           const finalTurn = ensureScarOnError(ruled, trimmedPlayerText)
           sendJson(res, 200, finalTurn as unknown as Record<string, unknown>)
           return

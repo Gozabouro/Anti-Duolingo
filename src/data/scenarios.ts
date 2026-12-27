@@ -209,6 +209,7 @@ export const SCENE_1_CONFIG: SceneConfig = {
     risky_chunk_hint_fr: 'Dire poliment que vous cherchez votre sac',
     suspicion_delta: 0,
     scene_status: 'ongoing',
+    objective_resolved: false,
     scar_detected: {
       triggered: false,
       player_attempt: '',
@@ -267,6 +268,7 @@ export const SCENE_2A_CONFIG: SceneConfig = {
     risky_chunk_hint_fr: 'Dire que votre téléphone est éteint',
     suspicion_delta: 0,
     scene_status: 'ongoing',
+    objective_resolved: false,
     scar_detected: {
       triggered: false,
       player_attempt: '',
@@ -325,6 +327,7 @@ export const SCENE_2B_CONFIG: SceneConfig = {
     risky_chunk_hint_fr: 'Dire que votre train est parti',
     suspicion_delta: 0,
     scene_status: 'ongoing',
+    objective_resolved: false,
     scar_detected: {
       triggered: false,
       player_attempt: '',
@@ -383,6 +386,7 @@ export const SCENE_3_CONFIG: SceneConfig = {
     risky_chunk_hint_fr: 'Commander un café et demander le Wi-Fi',
     suspicion_delta: 0,
     scene_status: 'ongoing',
+    objective_resolved: false,
     scar_detected: {
       triggered: false,
       player_attempt: '',

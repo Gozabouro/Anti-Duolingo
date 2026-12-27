@@ -58,6 +58,8 @@ export interface LLMTurnResponse {
   risky_chunk_hint_fr: string
   suspicion_delta: number
   scene_status: SceneStatus
+  objective_resolved: boolean
+  correction_de?: string
   scar_detected: ScarDetected
   mastered_scar_ids?: string[]
 }

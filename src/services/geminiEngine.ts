@@ -52,6 +52,16 @@ export const RESPONSE_SCHEMA = {
       type: 'STRING',
       description: 'Statut exact de la scène : "ongoing", "victory" ou "defeat".',
     },
+    objective_resolved: {
+      type: 'BOOLEAN',
+      description:
+        'true UNIQUEMENT si le joueur a concrètement résolu le problème narratif de la scène. Sinon false.',
+    },
+    correction_de: {
+      type: 'STRING',
+      description:
+        'Si le joueur a fait une vraie erreur linguistique, formule allemande A1 corrigeant directement sa phrase passée (chaîne vide "" si son allemand était correct).',
+    },
     scar_detected: {
       type: 'OBJECT',
       properties: {
@@ -78,6 +88,7 @@ export const RESPONSE_SCHEMA = {
     'risky_chunk_hint_fr',
     'suspicion_delta',
     'scene_status',
+    'objective_resolved',
     'scar_detected',
   ],
 }
@@ -137,6 +148,21 @@ export function validateAndParseLLMResponse(
   }
   const sceneStatus: SceneStatus = raw.scene_status
 
+  if (typeof raw.objective_resolved !== 'boolean') {
+    throw new Error('Champ "objective_resolved" doit être un booléen strict.')
+  }
+
+  let correctionDe: string | undefined
+  if (raw.correction_de !== undefined) {
+    if (typeof raw.correction_de !== 'string') {
+      throw new Error('Champ "correction_de" doit être une chaîne.')
+    }
+    const trimmedCorrection = raw.correction_de.trim()
+    if (trimmedCorrection) {
+      correctionDe = trimmedCorrection
+    }
+  }
+
   if (!isPlainObject(raw.scar_detected)) {
     throw new Error('Champ "scar_detected" doit être un objet.')
   }
@@ -184,6 +210,8 @@ export function validateAndParseLLMResponse(
     risky_chunk_hint_fr: riskyChunkHintFr,
     suspicion_delta: roundedDelta,
     scene_status: sceneStatus,
+    objective_resolved: raw.objective_resolved,
+    ...(correctionDe ? { correction_de: correctionDe } : {}),
     scar_detected: {
       triggered: scarRaw.triggered,
       player_attempt: scarRaw.player_attempt.trim(),
@@ -194,15 +222,44 @@ export function validateAndParseLLMResponse(
   }
 }
 
+const ICE_UNRESOLVED_PROBLEM_RE = /\b(kein\w*\s+akku|kein\w*\s+ticket)\b/i
+const ICE_RESOLUTION_KEYWORD_RE = /\b(pass|ausweis|name|bezahl\w*|zahl\w*|helf\w*|kauf\w*)\b/i
+const CAFE_UNRESOLVED_PROBLEM_RE = /\bkein\w*\s+(bar)?geld\b/i
+const CAFE_RESOLUTION_KEYWORD_RE = /\b(karte|geldautomat|bank|euro|bezahl\w*|zahl\w*)\b/i
+
+function isBlockedBySceneObjectiveGuard(sceneId?: SceneId, lastPlayerText?: string): boolean {
+  if (!sceneId || !lastPlayerText) return false
+  const text = lastPlayerText.trim()
+  if (!text) return false
+
+  if (sceneId === 'scene_2a_ice') {
+    if (ICE_UNRESOLVED_PROBLEM_RE.test(text) && !ICE_RESOLUTION_KEYWORD_RE.test(text)) {
+      return true
+    }
+  }
+
+  if (sceneId === 'scene_3_cafe') {
+    if (CAFE_UNRESOLVED_PROBLEM_RE.test(text) && !CAFE_RESOLUTION_KEYWORD_RE.test(text)) {
+      return true
+    }
+  }
+
+  return false
+}
+
 /**
  * Deterministic game-rule enforcement:
  * - Never grant victory before MIN_VALID_TURNS_FOR_VICTORY.
+ * - Never grant victory unless objective_resolved === true.
  * - Never grant victory if suspicion_delta > 0 or resulting total suspicion >= hostileMin (65).
+ * - Independent scene objective guard for ICE 942 & Café Mitte.
  */
 export function enforceTurnRules(
   response: LLMTurnResponse,
   validTurnsCount: number,
   currentSuspicion?: number,
+  sceneId?: SceneId,
+  lastPlayerText?: string,
 ): LLMTurnResponse {
   if (response.scene_status !== 'victory') {
     return response
@@ -215,8 +272,10 @@ export function enforceTurnRules(
 
   if (
     validTurnsCount < MIN_VALID_TURNS_FOR_VICTORY ||
+    response.objective_resolved !== true ||
     response.suspicion_delta > 0 ||
-    (nextSuspicion !== undefined && nextSuspicion >= SUSPICION_THRESHOLDS.hostileMin)
+    (nextSuspicion !== undefined && nextSuspicion >= SUSPICION_THRESHOLDS.hostileMin) ||
+    isBlockedBySceneObjectiveGuard(sceneId, lastPlayerText)
   ) {
     return {
       ...response,
@@ -228,8 +287,8 @@ export function enforceTurnRules(
 }
 
 /**
- * Guarantee Scar recording on real errors (suspicion_delta >= 15):
- * If Gemini forgot to emit scar_detected, synthesize a concrete fallback Scar from player input + safe_chunk_de.
+ * Only synthesize a fallback Scar when Gemini explicitly provided a dedicated `correction_de`
+ * for the player's failed past utterance — NEVER copy `safe_chunk_de` (meant for the next turn).
  */
 export function ensureScarOnError(
   response: LLMTurnResponse,
@@ -242,17 +301,16 @@ export function ensureScarOnError(
     return response
   }
 
-  const attempt = playerInput.trim()
-  const upgrade = response.safe_chunk_de.trim()
-  if (!upgrade) return response
+  const correction = response.correction_de?.trim()
+  if (!correction) return response
 
   return {
     ...response,
     scar_detected: {
       triggered: true,
-      player_attempt: attempt,
-      native_upgrade_de: upgrade,
-      context_fr: `Formule A1 attendue face à : « ${response.dialogue_de} »`,
+      player_attempt: playerInput.trim(),
+      native_upgrade_de: correction,
+      context_fr: `Correction A1 de votre phrase : « ${playerInput.trim()} »`,
     },
   }
 }

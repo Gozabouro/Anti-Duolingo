@@ -242,7 +242,7 @@ async function callDirectGeminiFallback({
         .replace(/\s*```$/, '')
       const parsed = JSON.parse(cleaned) as unknown
       const validated = validateAndParseLLMResponse(parsed, allowedScarIds)
-      const ruled = enforceTurnRules(validated, turnNumber, currentSuspicion)
+      const ruled = enforceTurnRules(validated, turnNumber, currentSuspicion, sceneId, playerInput)
       return ensureScarOnError(ruled, playerInput)
     } catch (err) {
       console.warn(`[GeminiService] Strict JSON validation failed (attempt ${regenAttempt + 1}):`, err)
@@ -298,6 +298,7 @@ export async function generateNpcTurn({
     const resolvedBranchResult =
       previousBranchResult !== undefined ? previousBranchResult : getStoredAct1BranchResult()
     const trimmedLocalKey = apiKey.trim()
+    const allowDevDirectFallback = Boolean(import.meta.env.DEV && trimmedLocalKey)
 
     try {
       const proxyResponse = await fetch('/api/turn', {
@@ -319,14 +320,14 @@ export async function generateNpcTurn({
       if (proxyResponse.ok) {
         const parsed = (await proxyResponse.json()) as unknown
         const validated = validateAndParseLLMResponse(parsed, allowedScarIds)
-        const ruled = enforceTurnRules(validated, turnNumber, currentSuspicion)
+        const ruled = enforceTurnRules(validated, turnNumber, currentSuspicion, sceneId, playerInput)
         return ensureScarOnError(ruled, playerInput)
       }
 
-      // If /api/turn is not mounted (local Vite dev 404) or server key unset (503) and local key exists, use direct fallback
-      if ((proxyResponse.status === 404 || proxyResponse.status === 503) && trimmedLocalKey) {
+      // Direct client-key fallback is strictly DEV-only; production uses /api/turn exclusively
+      if ((proxyResponse.status === 404 || proxyResponse.status === 503) && allowDevDirectFallback) {
         console.warn(
-          `[GeminiService] /api/turn returned HTTP ${proxyResponse.status}, falling back to local API key.`,
+          `[GeminiService] /api/turn returned HTTP ${proxyResponse.status} in DEV, falling back to local API key.`,
         )
         return await callDirectGeminiFallback({
           apiKey: trimmedLocalKey,
@@ -363,7 +364,7 @@ export async function generateNpcTurn({
         }
         throw new GeminiServiceError('Requête annulée.', false, true)
       }
-      if (trimmedLocalKey) {
+      if (allowDevDirectFallback) {
         return await callDirectGeminiFallback({
           apiKey: trimmedLocalKey,
           sceneId,

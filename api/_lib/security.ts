@@ -17,9 +17,6 @@ const ipBuckets = new Map<string, number[]>()
 
 const ALLOWED_LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i
 const ALLOWED_PROD_ORIGIN = 'https://anti-duolingo.vercel.app'
-const ALLOWED_PREVIEW_ORIGIN_RE =
-  /^https:\/\/anti-duolingo-[a-z0-9-]+(?:-gozabouro[a-z0-9-]*)?\.vercel\.app$/i
-const ALLOWED_PROJECT_TEAM_PREVIEW_RE = /^https:\/\/[a-z0-9-]+-gozabouro[a-z0-9-]*\.vercel\.app$/i
 
 export function sendJson(
   res: VercelNodeResponse,
@@ -51,15 +48,17 @@ function parseOriginHeader(raw: string | undefined): string | null {
 export function isOriginAllowed(origin: string | null): boolean {
   if (!origin) return false
   if (origin === ALLOWED_PROD_ORIGIN) return true
-  if (ALLOWED_LOCAL_ORIGIN_RE.test(origin)) return true
-  if (ALLOWED_PREVIEW_ORIGIN_RE.test(origin)) return true
-  if (ALLOWED_PROJECT_TEAM_PREVIEW_RE.test(origin)) return true
 
-  // Also dynamically allow the current Vercel deployment host (preview/branch deployments)
+  // Exact deployment origins provided by Vercel for the current preview/branch
   const vercelUrl = process.env.VERCEL_URL?.trim()
   if (vercelUrl && origin === `https://${vercelUrl}`) return true
   const vercelBranchUrl = process.env.VERCEL_BRANCH_URL?.trim()
   if (vercelBranchUrl && origin === `https://${vercelBranchUrl}`) return true
+
+  // Localhost allowed only outside Vercel production
+  if (process.env.VERCEL_ENV !== 'production' && ALLOWED_LOCAL_ORIGIN_RE.test(origin)) {
+    return true
+  }
 
   return false
 }

@@ -29,6 +29,8 @@ export interface LLMTurnResponse {
   risky_chunk_hint_fr: string
   suspicion_delta: number
   scene_status: SceneStatus
+  objective_resolved: boolean
+  correction_de?: string
   scar_detected: {
     triggered: boolean
     player_attempt: string
@@ -141,6 +143,16 @@ export const RESPONSE_SCHEMA = {
       type: 'STRING',
       description: 'Statut exact de la scène : "ongoing", "victory" ou "defeat".',
     },
+    objective_resolved: {
+      type: 'BOOLEAN',
+      description:
+        'true UNIQUEMENT si le joueur a concrètement résolu le problème narratif de la scène (ex. passeport/nom/paiement dans ICE 942, solution de paiement au Café Mitte). Sinon false.',
+    },
+    correction_de: {
+      type: 'STRING',
+      description:
+        'Si le joueur a fait une vraie erreur linguistique, formule allemande A1 corrigeant directement sa phrase passée (chaîne vide "" si son allemand était correct).',
+    },
     scar_detected: {
       type: 'OBJECT',
       properties: {
@@ -167,6 +179,7 @@ export const RESPONSE_SCHEMA = {
     'risky_chunk_hint_fr',
     'suspicion_delta',
     'scene_status',
+    'objective_resolved',
     'scar_detected',
   ],
 }
@@ -226,6 +239,21 @@ export function validateAndParseLLMResponse(
   }
   const sceneStatus: SceneStatus = raw.scene_status
 
+  if (typeof raw.objective_resolved !== 'boolean') {
+    throw new Error('Champ "objective_resolved" doit être un booléen strict.')
+  }
+
+  let correctionDe: string | undefined
+  if (raw.correction_de !== undefined) {
+    if (typeof raw.correction_de !== 'string') {
+      throw new Error('Champ "correction_de" doit être une chaîne.')
+    }
+    const trimmedCorrection = raw.correction_de.trim()
+    if (trimmedCorrection) {
+      correctionDe = trimmedCorrection
+    }
+  }
+
   if (!isPlainObject(raw.scar_detected)) {
     throw new Error('Champ "scar_detected" doit être un objet.')
   }
@@ -273,6 +301,8 @@ export function validateAndParseLLMResponse(
     risky_chunk_hint_fr: riskyChunkHintFr,
     suspicion_delta: roundedDelta,
     scene_status: sceneStatus,
+    objective_resolved: raw.objective_resolved,
+    ...(correctionDe ? { correction_de: correctionDe } : {}),
     scar_detected: {
       triggered: scarRaw.triggered,
       player_attempt: scarRaw.player_attempt.trim(),
@@ -283,10 +313,37 @@ export function validateAndParseLLMResponse(
   }
 }
 
+const ICE_UNRESOLVED_PROBLEM_RE = /\b(kein\w*\s+akku|kein\w*\s+ticket)\b/i
+const ICE_RESOLUTION_KEYWORD_RE = /\b(pass|ausweis|name|bezahl\w*|zahl\w*|helf\w*|kauf\w*)\b/i
+const CAFE_UNRESOLVED_PROBLEM_RE = /\bkein\w*\s+(bar)?geld\b/i
+const CAFE_RESOLUTION_KEYWORD_RE = /\b(karte|geldautomat|bank|euro|bezahl\w*|zahl\w*)\b/i
+
+function isBlockedBySceneObjectiveGuard(sceneId?: SceneId, lastPlayerText?: string): boolean {
+  if (!sceneId || !lastPlayerText) return false
+  const text = lastPlayerText.trim()
+  if (!text) return false
+
+  if (sceneId === 'scene_2a_ice') {
+    if (ICE_UNRESOLVED_PROBLEM_RE.test(text) && !ICE_RESOLUTION_KEYWORD_RE.test(text)) {
+      return true
+    }
+  }
+
+  if (sceneId === 'scene_3_cafe') {
+    if (CAFE_UNRESOLVED_PROBLEM_RE.test(text) && !CAFE_RESOLUTION_KEYWORD_RE.test(text)) {
+      return true
+    }
+  }
+
+  return false
+}
+
 export function enforceTurnRules(
   response: LLMTurnResponse,
   validTurnsCount: number,
   currentSuspicion?: number,
+  sceneId?: SceneId,
+  lastPlayerText?: string,
 ): LLMTurnResponse {
   if (response.scene_status !== 'victory') return response
 
@@ -297,8 +354,10 @@ export function enforceTurnRules(
 
   if (
     validTurnsCount < MIN_VALID_TURNS_FOR_VICTORY ||
+    response.objective_resolved !== true ||
     response.suspicion_delta > 0 ||
-    (nextSuspicion !== undefined && nextSuspicion >= HOSTILE_SUSPICION_THRESHOLD)
+    (nextSuspicion !== undefined && nextSuspicion >= HOSTILE_SUSPICION_THRESHOLD) ||
+    isBlockedBySceneObjectiveGuard(sceneId, lastPlayerText)
   ) {
     return { ...response, scene_status: 'ongoing' }
   }
@@ -306,6 +365,10 @@ export function enforceTurnRules(
   return response
 }
 
+/**
+ * Only synthesize a fallback Scar when Gemini explicitly provided a dedicated `correction_de`
+ * for the player's failed past utterance — NEVER copy `safe_chunk_de` (meant for the next turn).
+ */
 export function ensureScarOnError(
   response: LLMTurnResponse,
   playerInput: string,
@@ -317,16 +380,16 @@ export function ensureScarOnError(
     return response
   }
 
-  const upgrade = response.safe_chunk_de.trim()
-  if (!upgrade) return response
+  const correction = response.correction_de?.trim()
+  if (!correction) return response
 
   return {
     ...response,
     scar_detected: {
       triggered: true,
       player_attempt: playerInput.trim(),
-      native_upgrade_de: upgrade,
-      context_fr: `Formule A1 attendue face à : « ${response.dialogue_de} »`,
+      native_upgrade_de: correction,
+      context_fr: `Correction A1 de votre phrase : « ${playerInput.trim()} »`,
     },
   }
 }
@@ -378,13 +441,12 @@ RÈGLES A0/A1 :
 3. "safe_chunk_de" (2-5 mots) et "risky_chunk_de" (4-7 mots) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à "dialogue_de". Traductions FR exactes.
 Munitions du joueur :
 ${deckList}
-MÉFIANCE PUNITIVE & RÉSOLUTION STRICTE ("suspicion_delta" entre -25 et +35) :
-- Si le joueur dit "pas d'argent" ("Ich habe kein Geld", "kein Bargeld") : +25 ("Kein Geld? Kein Kaffee!"). NE SERS JAMAIS le café !
-- Si le joueur parle FR/EN, répond hors-sujet ou bloque la file : +25 à +35.
-- Commande simple ("Einen Kaffee, bitte.", "Was kostet das?", "Mit Karte, bitte?") : -5 à +5 ("Drei Euro. Nur bar!").
-- VICTOIRE ("victory") : JAMAIS au 1er tour ni sur "kein Geld". Uniquement si le joueur résout concrètement le paiement (espèces, aller retirer, accord/excuse + solution).
+MÉFIANCE & RÉSOLUTION STRICTE ("suspicion_delta" entre -25 et +35) :
+- ALLEMAND CORRECT MAIS PROBLÈME NON RÉSOLU (ex. "Ich habe kein Geld.") : tension modérée (+5 à +10 max), "scar_detected.triggered": false, "correction_de": "", "objective_resolved": false, "scene_status": "ongoing". Lukas répond sèchement ("Kein Geld? Kein Kaffee!" ou "Nur bar! Haben Sie Euro?").
+- VRAIE ERREUR LINGUISTIQUE (FR/EN, calque flagrant, incompréhensible) : +25 à +35, "scar_detected.triggered": true avec "native_upgrade_de" + "correction_de" corrigeant la phrase ratée du joueur.
+- Commande simple ("Einen Kaffee, bitte.", "Was kostet das?", "Mit Karte, bitte?") : -5 à +5, "objective_resolved": false ("Drei Euro. Nur bar!").
+- VICTOIRE ("scene_status": "victory" ET "objective_resolved": true) : JAMAIS au 1er tour ni sur "kein Geld". Uniquement si le joueur résout concrètement le paiement (espèces, carte/distributeur, accord concret).
 - DÉFAITE ("defeat") : si méfiance = 100 % ou refus impoli.
-- CICATRICES : active "scar_detected.triggered": true dès qu'il y a erreur réelle ou "suspicion_delta" >= 15.
 Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
   }
 
@@ -398,13 +460,12 @@ RÈGLES A0/A1 :
 3. "safe_chunk_de" (2-5 mots) et "risky_chunk_de" (4-7 mots) doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à "dialogue_de". Ne propose JAMAIS "Hier ist mein Ticket." puisque le téléphone est déchargé.
 Munitions du joueur :
 ${deckList}
-MÉFIANCE PUNITIVE & RÉSOLUTION STRICTE ("suspicion_delta" entre -25 et +35) :
-- Si le joueur dit "pas de batterie" ou "pas de ticket" ("Ich habe keinen Akku", "kein Ticket", "Handy aus") : +20 à +25 ("Kein Ticket? Ihren Pass, bitte!"). NE VALIDE JAMAIS la victoire sur cette phrase !
-- Si le joueur parle FR/EN, répond hors-sujet ou provoque : +25 à +35.
-- Gagner du temps ("Moment, mein Handy!", "Entschuldigung, ein Problem!") : +5 à +10.
-- VICTOIRE ("victory") : JAMAIS au 1er tour. Uniquement si le joueur propose une VRAIE solution concrète (passeport/identité "Hier ist mein Pass.", son nom "Ich heiße...", ou payer/régler le billet).
+MÉFIANCE & RÉSOLUTION STRICTE ("suspicion_delta" entre -25 et +35) :
+- ALLEMAND CORRECT MAIS PROBLÈME NON RÉSOLU (ex. "Ich habe keinen Akku.", "Kein Ticket.") : tension modérée (+5 à +10 max), "scar_detected.triggered": false, "correction_de": "", "objective_resolved": false, "scene_status": "ongoing". Herr Brandt exige une preuve ("Kein Ticket? Ihren Pass, bitte!").
+- VRAIE ERREUR LINGUISTIQUE (FR/EN, calque flagrant, incompréhensible) : +25 à +35, "scar_detected.triggered": true avec "native_upgrade_de" + "correction_de" corrigeant la phrase ratée du joueur.
+- Gagner du temps ("Moment, mein Handy!", "Entschuldigung, ein Problem!") : +5, "objective_resolved": false, "scar_detected.triggered": false.
+- VICTOIRE ("scene_status": "victory" ET "objective_resolved": true) : JAMAIS au 1er tour. Uniquement si le joueur propose une VRAIE solution concrète (passeport/identité "Hier ist mein Pass.", son nom "Ich heiße...", ou payer/régler le billet).
 - DÉFAITE ("defeat") : si méfiance = 100 % ou refus de coopérer.
-- CICATRICES : active "scar_detected.triggered": true dès qu'il y a erreur réelle ou "suspicion_delta" >= 15.
 Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
   }
 
@@ -418,13 +479,11 @@ RÈGLES A0/A1 :
 3. "safe_chunk_de" et "risky_chunk_de" doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à "dialogue_de".
 Munitions du joueur :
 ${deckList}
-MÉFIANCE PUNITIVE ("suspicion_delta" entre -25 et +35) :
-- FR/EN, hors-sujet ou impoli : +25 à +35 ("Auf Deutsch, bitte!").
-- Saluer / ralentir : -5 à +5.
-- Expliquer train raté, demander une chambre, donner son nom ou carte/passeport : -12 à -25.
-- VICTOIRE ("victory") : après 2 à 4 échanges cohérents avec nom ou passeport/carte.
+MÉFIANCE & RÉSOLUTION ("suspicion_delta" entre -25 et +35) :
+- VRAIE ERREUR LINGUISTIQUE (FR/EN, hors-sujet, impoli) : +25 à +35, "scar_detected.triggered": true + "correction_de" non vide, "objective_resolved": false.
+- Allemand correct mais incomplet (saluer, ralentir, exposer le problème sans nom ni passeport) : -5 à +10, "scar_detected.triggered": false, "correction_de": "", "objective_resolved": false.
+- VICTOIRE ("scene_status": "victory" ET "objective_resolved": true) : après 2 à 4 échanges cohérents avec nom ou passeport/carte.
 - DÉFAITE ("defeat") : méfiance = 100 % ou impolitesse.
-- CICATRICES : active "scar_detected.triggered": true dès qu'il y a erreur réelle ou "suspicion_delta" >= 15.
 Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
   }
 
@@ -437,13 +496,12 @@ RÈGLES A0/A1 :
 3. "safe_chunk_de" et "risky_chunk_de" doivent RÉPONDRE DIRECTEMENT ET LOGIQUEMENT à "dialogue_de" ("fährt" = "part / roule", jamais "rapide").
 Munitions du joueur :
 ${deckList}
-MÉFIANCE PUNITIVE ("suspicion_delta" entre -25 et +35) :
-- FR/EN, hors-sujet, silence ou provocation : +25 à +35 ("Auf Deutsch, bitte!" / "Stopp! Kein Deutsch?").
-- Gagner du temps / répéter : 0 à +10.
-- Excuses + sac ("Tasche") / train ("Zug") / réponses directes en allemand compréhensible : -12 à -22.
-- VICTOIRE ("victory") : JAMAIS au 1er tour. Après 2 à 4 échanges cohérents ayant ramené la méfiance sous 30 %.
+MÉFIANCE & RÉSOLUTION ("suspicion_delta" entre -25 et +35) :
+- VRAIE ERREUR LINGUISTIQUE (FR/EN, hors-sujet, incompréhensible, provocation) : +25 à +35, "scar_detected.triggered": true + "correction_de" non vide, "objective_resolved": false.
+- Allemand correct mais problème non résolu (gagner du temps, répéter) : 0 à +10, "scar_detected.triggered": false, "correction_de": "", "objective_resolved": false.
+- Excuses + sac ("Tasche") / train ("Zug") / réponses directes en allemand compréhensible : -12 à -22, "scar_detected.triggered": false.
+- VICTOIRE ("scene_status": "victory" ET "objective_resolved": true) : JAMAIS au 1er tour. Uniquement après 2 à 4 échanges cohérents ayant calmé Weber (méfiance < 30 %).
 - DÉFAITE ("defeat") : méfiance = 100 % ou provocation.
-- CICATRICES : active "scar_detected.triggered": true dès qu'il y a erreur réelle ou "suspicion_delta" >= 15.
 Réponds EXCLUSIVEMENT avec l'objet JSON demandé.`
 }
 
