@@ -404,16 +404,8 @@ export default function App() {
   }, [])
 
   const handleEnterArenaRequest = useCallback(() => {
-    if (!apiKey.trim()) {
-      setPendingArenaEntry(true)
-      setApiModalPrompt(
-        `Renseignez votre clé API Gemini pour lancer la simulation (${activeScene.title}).`,
-      )
-      setIsApiModalOpen(true)
-      return
-    }
     launchSceneRun(activeSceneId)
-  }, [apiKey, activeScene.title, activeSceneId, launchSceneRun])
+  }, [activeSceneId, launchSceneRun])
 
   const handleSaveApiKeys = useCallback(
     ({ geminiKey, elevenLabsKey: newElevenKey }: { geminiKey: string; elevenLabsKey: string }) => {

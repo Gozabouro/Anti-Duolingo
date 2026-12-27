@@ -149,11 +149,29 @@
   animation: speakingHaloPulse 1.35s ease-in-out infinite;
 }
 
+/* Subtle atmospheric Neo-Noir halo pulse scaled to suspicion */
+@keyframes tensionAtmospherePulse {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.03);
+  }
+}
+
+.animate-tension-halo {
+  animation: tensionAtmospherePulse var(--tension-pulse-duration, 4.5s) ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-wave-bar,
   .animate-portrait-breathe,
   .animate-portrait-shake,
-  .animate-speaking-halo {
+  .animate-speaking-halo,
+  .animate-tension-halo {
     animation: none !important;
     transition: none !important;
   }

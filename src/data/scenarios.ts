@@ -1,4 +1,4 @@
-import type { VoicePersona } from '../services/audioService'
+import type { VoicePersona } from '../constants/voices'
 import type { LLMTurnResponse, MunitionChunk, SceneId } from '../types/game'
 
 export interface SceneVisuals {

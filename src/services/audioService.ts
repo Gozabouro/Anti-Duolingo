@@ -11,10 +11,15 @@
  * - Single centralized `stopAllMedia()` cleanup across ambience, TTS, SFX, mic, and timers.
  */
 
+import {
+  ELEVENLABS_MODEL_ID,
+  ELEVENLABS_VOICE_IDS,
+  type VoicePersona,
+} from '../constants/voices'
 import type { MicState } from '../types/game'
 import { sfxService } from './sfxService'
 
-export type VoicePersona = 'male' | 'male_conductor' | 'male_barista' | 'female'
+export type { VoicePersona }
 
 export interface SpeakOptions {
   lang?: string
@@ -290,16 +295,8 @@ class BrowserSpeechTTSProvider implements TTSProvider {
  * 1B. ELEVENLABS TTS PROVIDER (eleven_flash_v2_5 + Play-Start Fallback)
  * ========================================================================== */
 
-const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'
 const ELEVENLABS_FETCH_TIMEOUT_MS = 8000
 const ELEVENLABS_PLAY_START_TIMEOUT_MS = 3500
-
-const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
-  male: 'pNInz6obpgDQGcFmaJgB', // Herr Weber
-  male_conductor: 'ErXwobaYiN019PkySvjV', // Herr Brandt
-  male_barista: 'yoZ06aMxZJJ28mfd3POQ', // Lukas
-  female: 'EXAVITQu4vr4xnSDxMaL', // Frau Vogel
-}
 
 export class ElevenLabsTTSProvider implements TTSProvider {
   readonly name = 'elevenlabs-flash-v2.5'
@@ -323,7 +320,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
   }
 
   isSupported(): boolean {
-    return typeof window !== 'undefined' && typeof fetch === 'function' && this.apiKey.length > 0
+    return typeof window !== 'undefined' && typeof fetch === 'function'
   }
 
   private clearTimers(): void {
@@ -395,6 +392,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
 
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const voiceId = ELEVENLABS_VOICE_IDS[persona]
+    const speed = Math.min(1.2, Math.max(0.7, options.rate ?? 0.9))
     const controller = new AbortController()
     this.abortController = controller
 
@@ -431,37 +429,56 @@ export class ElevenLabsTTSProvider implements TTSProvider {
       if (requestId !== this.activeRequestId || playbackStarted || finished) return
       timedOutFetch = true
       controller.abort()
-      runFallbackBeforePlaybackStart('ElevenLabs fetch timeout')
+      runFallbackBeforePlaybackStart(`/api/tts fetch timeout (voiceId=${voiceId})`)
     }, ELEVENLABS_FETCH_TIMEOUT_MS)
 
     void (async () => {
       try {
-        const response = await fetch(
-          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
-          {
-            method: 'POST',
-            headers: {
-              'xi-api-key': this.apiKey,
-              'Content-Type': 'application/json',
-              Accept: 'audio/mpeg',
-            },
-            body: JSON.stringify({
-              text: cleanText,
-              model_id: ELEVENLABS_MODEL_ID,
-              voice_settings: {
-                stability: 0.55,
-                similarity_boost: 0.78,
-                speed: Math.min(1.2, Math.max(0.7, options.rate ?? 0.9)),
-              },
-            }),
-            signal: controller.signal,
+        let response = await fetch('/api/tts', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg',
           },
-        )
+          body: JSON.stringify({
+            text: cleanText,
+            voiceId,
+            rate: speed,
+          }),
+          signal: controller.signal,
+        })
+
+        // Optional local-dev fallback if /api/tts is not mounted (404) or unset (503) and a local key is present
+        if ((response.status === 404 || response.status === 503) && this.apiKey) {
+          response = await fetch(
+            `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+            {
+              method: 'POST',
+              headers: {
+                'xi-api-key': this.apiKey,
+                'Content-Type': 'application/json',
+                Accept: 'audio/mpeg',
+              },
+              body: JSON.stringify({
+                text: cleanText,
+                model_id: ELEVENLABS_MODEL_ID,
+                voice_settings: {
+                  stability: 0.55,
+                  similarity_boost: 0.78,
+                  speed,
+                },
+              }),
+              signal: controller.signal,
+            },
+          )
+        }
 
         if (requestId !== this.activeRequestId || finished || fallbackTriggered) return
 
         if (!response.ok) {
-          runFallbackBeforePlaybackStart(`ElevenLabs HTTP ${response.status}`)
+          runFallbackBeforePlaybackStart(
+            `/api/tts HTTP ${response.status} (voiceId=${voiceId})`,
+          )
           return
         }
 
@@ -1119,7 +1136,7 @@ export class TapToTalkEngine {
 
 const browserTTSProvider = new BrowserSpeechTTSProvider()
 const elevenLabsTTSProvider = new ElevenLabsTTSProvider('', browserTTSProvider)
-let ttsProvider: TTSProvider = browserTTSProvider
+let ttsProvider: TTSProvider = elevenLabsTTSProvider
 const ambienceEngine = new StationAmbienceEngine()
 const tapToTalkEngine = new TapToTalkEngine({
   onMicBusyChange: (busy) => {
@@ -1151,14 +1168,12 @@ export const audioService = {
   },
 
   setElevenLabsApiKey(apiKey: string): void {
-    const trimmed = apiKey.trim()
-    elevenLabsTTSProvider.setApiKey(trimmed)
-    const nextProvider: TTSProvider = trimmed ? elevenLabsTTSProvider : browserTTSProvider
-    if (nextProvider !== ttsProvider) {
+    elevenLabsTTSProvider.setApiKey(apiKey.trim())
+    if (ttsProvider !== elevenLabsTTSProvider) {
       speakGenerationId += 1
       clearPendingSpeakTimer()
       ttsProvider.stop()
-      ttsProvider = nextProvider
+      ttsProvider = elevenLabsTTSProvider
     }
   },
 

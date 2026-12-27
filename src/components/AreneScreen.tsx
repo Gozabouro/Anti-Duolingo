@@ -91,6 +91,8 @@ export function AreneScreen({
   const [inputText, setInputText] = useState('')
   const [isSpikeFlashing, setIsSpikeFlashing] = useState(false)
   const [quickKeyboardOverride, setQuickKeyboardOverride] = useState(false)
+  // Subtle 2.5D pointer-reactive parallax offset (normalized -1..1, springs back to 0)
+  const [depthOffset, setDepthOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
 
   // Strict Tap-to-Talk Mic FSM state (idle | starting | listening | stopping)
   const [micState, setMicState] = useState<MicState>('idle')
@@ -100,6 +102,11 @@ export function AreneScreen({
 
   const inputRef = useRef<HTMLInputElement | null>(null)
   const vocalTimerRef = useRef<number | null>(null)
+  const prefersReducedMotionRef = useRef(
+    typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
 
   const tier = getSuspicionTier(suspicion)
   const portraitMood = getTensionLevel(suspicion)
@@ -342,12 +349,49 @@ export function AreneScreen({
           ? 'ENVOI EN COURS...'
           : 'APPUYER POUR PARLER'
 
+  const handleArenaPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    if (prefersReducedMotionRef.current || isBulletTimeActive) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1
+    setDepthOffset({
+      x: Math.max(-1, Math.min(1, nx)),
+      y: Math.max(-1, Math.min(1, ny)),
+    })
+  }
+
+  const resetArenaDepth = () => {
+    setDepthOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }))
+  }
+
+  const effectiveDepth = isBulletTimeActive ? { x: 0, y: 0 } : depthOffset
+  const portraitDepthTransform = `perspective(900px) translate3d(${(effectiveDepth.x * -8).toFixed(1)}px, ${(effectiveDepth.y * -6).toFixed(1)}px, 0) rotateY(${(effectiveDepth.x * 1.6).toFixed(2)}deg) rotateX(${(effectiveDepth.y * -1.4).toFixed(2)}deg) scale(1.04)`
+  const backdropDepthTransform = `translate3d(${(effectiveDepth.x * 4).toFixed(1)}px, ${(effectiveDepth.y * 3).toFixed(1)}px, 0) scale(1.06)`
+
+  const tensionHaloStyle = {
+    '--tension-pulse-duration':
+      portraitMood === 'hostile' ? '2.1s' : portraitMood === 'suspicious' ? '3.3s' : '5.2s',
+    background:
+      portraitMood === 'hostile'
+        ? 'radial-gradient(circle at 50% 24%, rgba(239, 68, 68, 0.24), transparent 64%)'
+        : portraitMood === 'suspicious'
+          ? 'radial-gradient(circle at 50% 24%, rgba(245, 158, 11, 0.2), transparent 64%)'
+          : 'radial-gradient(circle at 50% 24%, rgba(56, 189, 248, 0.14), transparent 64%)',
+  } as CSSProperties
+
   return (
-    <main className="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden bg-zinc-950">
+    <main
+      onPointerMove={handleArenaPointerMove}
+      onPointerLeave={resetArenaDepth}
+      onPointerUp={resetArenaDepth}
+      onPointerCancel={resetArenaDepth}
+      className="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden bg-zinc-950"
+    >
       <h1 className="sr-only">L’Arène — {npcName}</h1>
 
       {/* ====================================================================
-          FULL-BLEED HERO NPC PORTRAIT (Mounted persistently — never remounted on spike)
+          FULL-BLEED HERO NPC PORTRAIT (2.5D pointer depth + persistent 3-img)
          ==================================================================== */}
       <div
         id="arena-npc-portrait"
@@ -359,61 +403,75 @@ export function AreneScreen({
           src={sceneVisuals.backgroundUrl}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-30"
+          style={{ transform: backdropDepthTransform }}
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-30 transition-transform duration-300 ease-out"
         />
 
         <div
-          className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
-            isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
-          }`}
+          style={{ transform: portraitDepthTransform }}
+          className="h-full w-full transition-transform duration-300 ease-out will-change-transform"
         >
-          {sceneVisuals.hasDistinctMoodPortraits ? (
-            <>
-              <img
-                src={sceneVisuals.portraits.calm}
-                alt={portraitMood === 'calm' ? `${npcName} calme` : ''}
-                aria-hidden={portraitMood !== 'calm'}
-                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                  portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-              <img
-                src={sceneVisuals.portraits.suspicious}
-                alt={portraitMood === 'suspicious' ? `${npcName} méfiant` : ''}
-                aria-hidden={portraitMood !== 'suspicious'}
-                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                  portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-              <img
-                src={sceneVisuals.portraits.hostile}
-                alt={portraitMood === 'hostile' ? `${npcName} hostile` : ''}
-                aria-hidden={portraitMood !== 'hostile'}
-                className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
-                  portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-            </>
-          ) : (
-            <>
-              <img
-                src={sceneVisuals.portraits.calm}
-                alt={npcName}
-                className="absolute inset-0 h-full w-full object-cover object-top"
-              />
-              <div
-                aria-hidden="true"
-                className={`absolute inset-0 transition-colors duration-700 ${
-                  portraitMood === 'calm'
-                    ? 'bg-transparent'
-                    : portraitMood === 'suspicious'
-                      ? 'bg-amber-500/18 mix-blend-color'
-                      : 'bg-red-600/28 mix-blend-color'
-                }`}
-              />
-            </>
-          )}
+          <div
+            className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
+              isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
+            }`}
+          >
+            {sceneVisuals.hasDistinctMoodPortraits ? (
+              <>
+                <img
+                  src={sceneVisuals.portraits.calm}
+                  alt={portraitMood === 'calm' ? `${npcName} calme` : ''}
+                  aria-hidden={portraitMood !== 'calm'}
+                  className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                    portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+                <img
+                  src={sceneVisuals.portraits.suspicious}
+                  alt={portraitMood === 'suspicious' ? `${npcName} méfiant` : ''}
+                  aria-hidden={portraitMood !== 'suspicious'}
+                  className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                    portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+                <img
+                  src={sceneVisuals.portraits.hostile}
+                  alt={portraitMood === 'hostile' ? `${npcName} hostile` : ''}
+                  aria-hidden={portraitMood !== 'hostile'}
+                  className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
+                    portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              </>
+            ) : (
+              <>
+                <img
+                  src={sceneVisuals.portraits.calm}
+                  alt={npcName}
+                  className="absolute inset-0 h-full w-full object-cover object-top"
+                />
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-0 transition-colors duration-700 ${
+                    portraitMood === 'calm'
+                      ? 'bg-transparent'
+                      : portraitMood === 'suspicious'
+                        ? 'bg-amber-500/18 mix-blend-color'
+                        : 'bg-red-600/28 mix-blend-color'
+                  }`}
+                />
+              </>
+            )}
+          </div>
         </div>
+
+        {/* Pure-CSS atmospheric tension halo & subtle film-noir grain */}
+        <div
+          aria-hidden="true"
+          style={tensionHaloStyle}
+          className="animate-tension-halo absolute inset-0 transition-opacity duration-500"
+        />
+        <div aria-hidden="true" className="noir-grain absolute inset-0 opacity-75" />
 
         <div
           aria-hidden="true"

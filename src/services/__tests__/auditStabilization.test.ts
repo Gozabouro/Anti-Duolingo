@@ -7,8 +7,11 @@ import {
   type SpeechRecognitionLike,
   type TTSProvider,
 } from '../audioService'
+import { getTensionLevel } from '../../constants/ui'
+import { ALLOWED_ELEVENLABS_VOICE_IDS, ELEVENLABS_VOICE_IDS } from '../../constants/voices'
 import {
   enforceTurnRules,
+  ensureScarOnError,
   selectReinjectedScars,
   validateAndParseLLMResponse,
 } from '../geminiService'
@@ -481,6 +484,45 @@ describe('Counter-audit edge cases', () => {
     expect(engine.getState()).toBe('idle')
     expect(micActive).toBe(false)
     expect(finalResults).toEqual(['Moment, bitte!'])
+  })
+
+  it('(d) synthesizes a fallback Scar automatically when suspicion_delta >= 15 and Gemini omitted scar_detected', () => {
+    const turn = validateAndParseLLMResponse(
+      makeValidPayload({
+        dialogue_de: 'Kein Geld? Kein Kaffee!',
+        safe_chunk_de: 'Moment, ich hole Geld!',
+        suspicion_delta: 25,
+        scar_detected: {
+          triggered: false,
+          player_attempt: '',
+          native_upgrade_de: '',
+          context_fr: '',
+        },
+      }),
+    )
+
+    const enriched = ensureScarOnError(turn, 'Ich habe kein Geld')
+    expect(enriched.scar_detected.triggered).toBe(true)
+    expect(enriched.scar_detected.player_attempt).toBe('Ich habe kein Geld')
+    expect(enriched.scar_detected.native_upgrade_de).toBe('Moment, ich hole Geld!')
+  })
+
+  it('(e) enforces 30%/65% tension thresholds and Act 1 voice whitelist including Liam for Lukas', () => {
+    expect(getTensionLevel(29)).toBe('calm')
+    expect(getTensionLevel(30)).toBe('suspicious')
+    expect(getTensionLevel(64)).toBe('suspicious')
+    expect(getTensionLevel(65)).toBe('hostile')
+
+    // Resulting suspicion 65 blocks victory under new hostile threshold
+    const turn = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', suspicion_delta: 0 }),
+    )
+    expect(enforceTurnRules(turn, 3, 65).scene_status).toBe('ongoing')
+
+    // Lukas uses universal Liam voiceId and is in the server whitelist
+    expect(ELEVENLABS_VOICE_IDS.male_barista).toBe('TX3LPaxmHKxFdv7VOQHJ')
+    expect(ALLOWED_ELEVENLABS_VOICE_IDS.has('TX3LPaxmHKxFdv7VOQHJ')).toBe(true)
+    expect(ALLOWED_ELEVENLABS_VOICE_IDS.has('unauthorized-voice')).toBe(false)
   })
 })
 

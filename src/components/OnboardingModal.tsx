@@ -13,14 +13,14 @@ const STEPS = [
   {
     badge: '01 / 03 · BERLIN 23:42',
     title: 'Survie à Berlin',
-    body: '23:42. Pas de QCM, pas de hibou vert. Tu parles en allemand sous pression face à des locaux impatients.',
+    body: '23:42. Pas de QCM, pas de filet. Tu parles en allemand sous pression face à des locaux impatients.',
     icon: ShieldAlert,
     accentClass: 'bg-sky-400/12 text-sky-300 border-sky-400/25',
   },
   {
     badge: '02 / 03 · SANG-FROID',
-    title: 'Munitions & Bullet-Time',
-    body: 'Prépare tes 5 Munitions A1 dans La Planque. Bloqué en plein dialogue ? Maintiens Bullet-Time pour figer le temps et voir une réponse de secours.',
+    title: 'Phrases de survie & Pause',
+    body: 'Écoute 5 phrases de survie avant d’entrer. Bloqué en plein dialogue ? Maintiens le bouton de pause pour figer le temps et afficher une réponse de secours.',
     icon: Clock,
     accentClass: 'bg-cyan-400/12 text-cyan-300 border-cyan-400/25',
   },

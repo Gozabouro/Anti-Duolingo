@@ -1,10 +1,10 @@
 /**
- * Shared UI constants: tension thresholds (0–39 / 40–74 / 75–100) and centralized modal z-index hierarchy.
+ * Shared UI constants: tension thresholds (0–29 / 30–64 / 65–100) and centralized modal z-index hierarchy.
  */
 
 export const SUSPICION_THRESHOLDS = {
-  suspiciousMin: 40,
-  hostileMin: 75,
+  suspiciousMin: 30,
+  hostileMin: 65,
 } as const
 
 export type TensionLevel = 'calm' | 'suspicious' | 'hostile'
