@@ -304,7 +304,7 @@ const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
 export class ElevenLabsTTSProvider implements TTSProvider {
   readonly name = 'elevenlabs-flash-v2.5'
   private apiKey: string
-  private readonly fallback: BrowserSpeechTTSProvider
+  private readonly fallback: TTSProvider
   private activeRequestId = 0
   private abortController: AbortController | null = null
   private activeAudio: HTMLAudioElement | null = null
@@ -313,7 +313,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
   private playStartTimeoutId: number | null = null
   private activeOnEnd: (() => void) | null = null
 
-  constructor(apiKey: string, fallback: BrowserSpeechTTSProvider) {
+  constructor(apiKey: string, fallback: TTSProvider) {
     this.apiKey = apiKey.trim()
     this.fallback = fallback
   }
@@ -352,6 +352,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
       const audio = this.activeAudio
       this.activeAudio = null
       audio.onplay = null
+      audio.onplaying = null
       audio.onended = null
       audio.onerror = null
       try {
@@ -397,8 +398,9 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     const controller = new AbortController()
     this.abortController = controller
 
-    // Only lock out browser fallback once audio playback has ACTUALLY started
+    // Only lock out browser fallback once 'playing' fires or audio.play() resolves without prior error
     let playbackStarted = false
+    let hadErrorBeforePlay = false
     let fallbackTriggered = false
     let finished = false
     let timedOutFetch = false
@@ -419,7 +421,6 @@ export class ElevenLabsTTSProvider implements TTSProvider {
       fallbackTriggered = true
       this.clearTimers()
       this.cleanupAudio()
-      // Hand off onEnd ownership to fallback provider so it fires exactly once
       const handoffOnEnd = this.activeOnEnd ?? undefined
       this.activeOnEnd = null
       console.warn(`[AudioService] ${reason} — silent fallback to browser TTS`)
@@ -478,7 +479,15 @@ export class ElevenLabsTTSProvider implements TTSProvider {
         this.activeObjectUrl = objectUrl
 
         const markPlaybackStarted = () => {
-          if (requestId !== this.activeRequestId || playbackStarted || finished) return
+          if (
+            requestId !== this.activeRequestId ||
+            playbackStarted ||
+            hadErrorBeforePlay ||
+            finished ||
+            fallbackTriggered
+          ) {
+            return
+          }
           playbackStarted = true
           if (this.playStartTimeoutId !== null) {
             window.clearTimeout(this.playStartTimeoutId)
@@ -487,11 +496,12 @@ export class ElevenLabsTTSProvider implements TTSProvider {
           options.onStart?.()
         }
 
-        audio.onplay = markPlaybackStarted
+        audio.onplaying = markPlaybackStarted
         audio.onended = finishOnce
         audio.onerror = () => {
           if (!playbackStarted) {
-            runFallbackBeforePlaybackStart('ElevenLabs audio element error before playback')
+            hadErrorBeforePlay = true
+            runFallbackBeforePlaybackStart('ElevenLabs audio element error before playing')
           } else {
             finishOnce()
           }
@@ -504,7 +514,9 @@ export class ElevenLabsTTSProvider implements TTSProvider {
 
         this.cancelBrowserSpeechQueue()
         await audio.play()
-        markPlaybackStarted()
+        if (!hadErrorBeforePlay) {
+          markPlaybackStarted()
+        }
       } catch (err) {
         if (requestId !== this.activeRequestId || finished || fallbackTriggered) {
           return
@@ -514,6 +526,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
           return
         }
         if (!playbackStarted) {
+          hadErrorBeforePlay = true
           runFallbackBeforePlaybackStart(
             `ElevenLabs failed before audio.play() (${err instanceof Error ? err.message : 'error'})`,
           )
@@ -1075,6 +1088,7 @@ export class TapToTalkEngine {
     try {
       currentRecognition.stop()
     } catch {
+      this.abortExistingRecognition()
       this.finalizeSession(true)
       return
     }

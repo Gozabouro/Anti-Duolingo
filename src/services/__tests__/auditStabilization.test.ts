@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  ElevenLabsTTSProvider,
   TapToTalkEngine,
   type SpeechRecognitionErrorEventLike,
   type SpeechRecognitionEventLike,
   type SpeechRecognitionLike,
+  type TTSProvider,
 } from '../audioService'
 import {
   enforceTurnRules,
@@ -352,3 +354,133 @@ describe('storageService Act 1 reset and scar resilience (P1-15, P1-18, P1-19)',
     ])
   })
 })
+
+/* ============================================================================
+ * 5. COUNTER-AUDIT EDGE CASES (ElevenLabs play() rejection, victory guard, mic abort)
+ * ========================================================================== */
+
+describe('Counter-audit edge cases', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('(a) triggers fallback TTS immediately when ElevenLabs audio.play() rejects (autoplay block)', async () => {
+    const fallbackSpeak = vi.fn()
+    const fallbackProvider: TTSProvider = {
+      name: 'mock-browser-fallback',
+      isSupported: () => true,
+      speak: fallbackSpeak,
+      stop: vi.fn(),
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        blob: async () => new Blob(['fake-mp3'], { type: 'audio/mpeg' }),
+      }),
+    )
+
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:mock-elevenlabs-audio'),
+      revokeObjectURL: vi.fn(),
+    })
+
+    class RejectingAudioMock {
+      onplay: (() => void) | null = null
+      onplaying: (() => void) | null = null
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      play(): Promise<void> {
+        return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'))
+      }
+      pause(): void {}
+      removeAttribute(): void {}
+      load(): void {}
+    }
+
+    vi.stubGlobal('Audio', RejectingAudioMock)
+
+    const provider = new ElevenLabsTTSProvider('sk_test_key', fallbackProvider)
+    const onEnd = vi.fn()
+    provider.speak('Stopp! Hier ist zu!', { voicePersona: 'male', onEnd })
+
+    // Allow microtasks (fetch -> blob -> audio.play() rejection -> fallback) to settle
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 25))
+
+    expect(fallbackSpeak).toHaveBeenCalledTimes(1)
+    expect(fallbackSpeak).toHaveBeenCalledWith(
+      'Stopp! Hier ist zu!',
+      expect.objectContaining({ voicePersona: 'male', onEnd }),
+    )
+  })
+
+  it('(b) blocks victory in enforceTurnRules if suspicion_delta > 0 or resulting suspicion >= 75', () => {
+    const positiveDeltaVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', suspicion_delta: 10 }),
+    )
+    // Even at turn 3 with low suspicion, a positive suspicion_delta MUST block victory
+    expect(enforceTurnRules(positiveDeltaVictory, 3, 20).scene_status).toBe('ongoing')
+
+    // Even with negative/zero delta, resulting suspicion >= 75 MUST block victory
+    const highSuspicionVictory = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory', suspicion_delta: -5 }),
+    )
+    expect(enforceTurnRules(highSuspicionVictory, 3, 80).scene_status).toBe('ongoing')
+
+    // Valid victory at turn >= 2 with non-positive delta and resulting suspicion < 75 passes
+    expect(enforceTurnRules(highSuspicionVictory, 3, 40).scene_status).toBe('victory')
+  })
+
+  it('(c) explicitly calls recognition.abort() when recognition.stop() throws and resets micActive to false', () => {
+    const instances: MockSpeechRecognition[] = []
+    let micActive = false
+    const finalResults: string[] = []
+
+    class ThrowingStopRecognition extends MockSpeechRecognition {
+      constructor() {
+        super()
+        instances.push(this)
+      }
+      override stop(): void {
+        this.stopCalls += 1
+        throw new Error('InvalidStateError: recognition.stop() failed')
+      }
+    }
+
+    const engine = new TapToTalkEngine({
+      onMicBusyChange: (busy) => {
+        micActive = busy
+      },
+      getConstructor: () => ThrowingStopRecognition,
+    })
+
+    expect(
+      engine.start({
+        onFinalResult: (text) => finalResults.push(text),
+      }),
+    ).toBe(true)
+    expect(micActive).toBe(true)
+
+    instances[0]?.emitTranscript('Moment, bitte!', true)
+
+    // Calling stop() throws -> engine must explicitly call abort(), clean up, and reset micActive
+    engine.stop()
+
+    expect(instances[0]?.stopCalls).toBe(1)
+    expect(instances[0]?.abortCalls).toBe(1)
+    expect(engine.getState()).toBe('idle')
+    expect(micActive).toBe(false)
+    expect(finalResults).toEqual(['Moment, bitte!'])
+  })
+})
+

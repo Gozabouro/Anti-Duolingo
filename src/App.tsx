@@ -24,13 +24,12 @@ import {
   getStoredPlayMode,
   getStoredScars,
   removeStoredScar,
-  removeStoredScarsByIds,
-  saveRunScars,
   setOnboardingSeen,
   setStoredAct1BranchResult,
   setStoredApiKey,
   setStoredElevenLabsKey,
   setStoredPlayMode,
+  updateStoredScarsAtomic,
 } from './services/storageService'
 import type {
   Act1JourneyState,
@@ -133,9 +132,15 @@ export default function App() {
   }, [])
 
   const speakNpcLine = useCallback(
-    (dialogueDe: string, voicePersona: VoicePersona, immediate = false) => {
+    (
+      dialogueDe: string,
+      voicePersona: VoicePersona,
+      immediate = false,
+      onFinished?: () => void,
+    ) => {
       if (audioService.getMicState() !== 'idle') {
         setIsNpcSpeaking(false)
+        onFinished?.()
         return
       }
       setDialogueAgeMs(0)
@@ -151,6 +156,7 @@ export default function App() {
         onEnd: () => {
           setIsNpcSpeaking(false)
           setDialogueAgeMs(0)
+          onFinished?.()
         },
       })
     },
@@ -212,12 +218,7 @@ export default function App() {
   }, [])
 
   const finalizeRun = useCallback(
-    (
-      expectedRunId: number,
-      finalOutcome: 'victory' | 'defeat',
-      reason: RunEndReason,
-      scarsToSave: StoredScar[],
-    ) => {
+    (expectedRunId: number, finalOutcome: 'victory' | 'defeat', reason: RunEndReason) => {
       // Synchronous lock: never finalize a stale run or finalize the same run twice
       if (expectedRunId !== runIdRef.current || finalizedRunIdRef.current === expectedRunId) {
         return
@@ -243,10 +244,13 @@ export default function App() {
       setIsBulletTimeActive(false)
       setIsClosingBeat(false)
 
-      const critical = scarsToSave.slice(0, 2)
-      const saveResult = saveRunScars(critical, storedScarsRef.current)
-      if (saveResult.ok) {
-        setStoredScars(saveResult.scars)
+      // Persist Act 1 branch result OUTSIDE React's state updater (no side effects inside setState)
+      const branchResultForPersist =
+        activeSceneId === 'scene_2a_ice' || activeSceneId === 'scene_2b_hotel'
+          ? { sceneId: activeSceneId, outcome: finalOutcome }
+          : null
+      if (branchResultForPersist) {
+        setStoredAct1BranchResult(branchResultForPersist)
       }
 
       setOutcome(finalOutcome)
@@ -260,10 +264,8 @@ export default function App() {
         if (activeSceneId === 'scene_1_gleis_7') {
           return { ...prev, scene1Outcome: finalOutcome, playedScenes: nextPlayed }
         }
-        if (activeSceneId === 'scene_2a_ice' || activeSceneId === 'scene_2b_hotel') {
-          const branchResult = { sceneId: activeSceneId, outcome: finalOutcome }
-          setStoredAct1BranchResult(branchResult)
-          return { ...prev, branchResult, playedScenes: nextPlayed }
+        if (branchResultForPersist) {
+          return { ...prev, branchResult: branchResultForPersist, playedScenes: nextPlayed }
         }
         return { ...prev, scene3Outcome: finalOutcome, playedScenes: nextPlayed }
       })
@@ -378,7 +380,7 @@ export default function App() {
 
       if (nextRemaining <= 0) {
         window.clearInterval(intervalId)
-        finalizeRun(activeRunId, 'defeat', 'timeout', runScarsRef.current)
+        finalizeRun(activeRunId, 'defeat', 'timeout')
       }
     }, 50)
 
@@ -511,20 +513,8 @@ export default function App() {
           { role: 'model', text: response.dialogue_de, rawResponse: response },
         ])
 
-        // Auto-archive any reinjected scars mastered by the player in this turn
-        if (response.mastered_scar_ids && response.mastered_scar_ids.length > 0) {
-          const masteredResult = removeStoredScarsByIds(
-            response.mastered_scar_ids,
-            storedScarsRef.current,
-          )
-          if (masteredResult.ok) {
-            setStoredScars(masteredResult.scars)
-            setMasteredScarsCount(masteredResult.masteredCount)
-          }
-        }
-
         let updatedRunScars = runScarsRef.current
-        let newScarCreated = false
+        let createdScar: StoredScar | null = null
         if (response.scar_detected.triggered && response.scar_detected.native_upgrade_de) {
           const newScar: StoredScar = {
             id: `scar-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -541,7 +531,21 @@ export default function App() {
           if (!alreadyHasUpgrade) {
             updatedRunScars = [...updatedRunScars, newScar].slice(-2)
             setRunScars(updatedRunScars)
-            newScarCreated = true
+            createdScar = newScar
+          }
+        }
+
+        // Atomically apply both scar addition and mastered_scar_ids removals in a single localStorage write
+        const masteredIds = response.mastered_scar_ids ?? []
+        if (createdScar !== null || masteredIds.length > 0) {
+          const atomicResult = updateStoredScarsAtomic({
+            addScars: createdScar ? [createdScar] : [],
+            removeScarIds: masteredIds,
+            currentFallback: storedScarsRef.current,
+          })
+          if (atomicResult.ok) {
+            setStoredScars(atomicResult.scars)
+            setMasteredScarsCount(atomicResult.masteredCount)
           }
         }
 
@@ -550,7 +554,7 @@ export default function App() {
           setSuspicionSpikeKey((prev) => prev + 1)
         }
 
-        if (newScarCreated) {
+        if (createdScar !== null) {
           if (scarSfxTimeoutRef.current !== null) {
             window.clearTimeout(scarSfxTimeoutRef.current)
           }
@@ -566,28 +570,45 @@ export default function App() {
           }
         }
 
-        speakNpcLine(response.dialogue_de, activeScene.voicePersona, false)
+        const isVictoryTerminal = response.scene_status === 'victory' && nextSuspicion < 100
+        const isDefeatTerminal =
+          !isVictoryTerminal && (nextSuspicion >= 100 || response.scene_status === 'defeat')
 
-        if (response.scene_status === 'victory' && nextSuspicion < 100) {
-          setSuspicion(nextSuspicion)
-          setIsClosingBeat(true)
-          closingTimeoutRef.current = window.setTimeout(() => {
-            finalizeRun(currentRunId, 'victory', 'victory', updatedRunScars)
-          }, 2200)
-          return
-        }
+        if (isVictoryTerminal || isDefeatTerminal) {
+          const terminalOutcome: 'victory' | 'defeat' = isVictoryTerminal ? 'victory' : 'defeat'
+          const terminalReason: RunEndReason = isVictoryTerminal
+            ? 'victory'
+            : nextSuspicion >= 100
+              ? 'suspicion_max'
+              : 'npc_rejection'
+          const terminalSuspicion = isVictoryTerminal
+            ? nextSuspicion
+            : nextSuspicion >= 100
+              ? 100
+              : Math.max(nextSuspicion, 88)
 
-        if (nextSuspicion >= 100 || response.scene_status === 'defeat') {
-          const terminalSuspicion = nextSuspicion >= 100 ? 100 : Math.max(nextSuspicion, 88)
-          const reason: RunEndReason = nextSuspicion >= 100 ? 'suspicion_max' : 'npc_rejection'
           setSuspicion(terminalSuspicion)
           setIsClosingBeat(true)
+
+          // 8-second safety net in case TTS never resolves on a quirky mobile browser
           closingTimeoutRef.current = window.setTimeout(() => {
-            finalizeRun(currentRunId, 'defeat', reason, updatedRunScars)
-          }, 2200)
+            finalizeRun(currentRunId, terminalOutcome, terminalReason)
+          }, 8000)
+
+          // Let the NPC's closing line finish naturally before transitioning to AutopsieScreen
+          speakNpcLine(response.dialogue_de, activeScene.voicePersona, false, () => {
+            if (currentRunId !== runIdRef.current) return
+            if (closingTimeoutRef.current !== null) {
+              window.clearTimeout(closingTimeoutRef.current)
+            }
+            closingTimeoutRef.current = window.setTimeout(() => {
+              finalizeRun(currentRunId, terminalOutcome, terminalReason)
+            }, 350)
+          })
           return
         }
 
+        speakNpcLine(response.dialogue_de, activeScene.voicePersona, false)
         setSuspicion(nextSuspicion)
       } catch (err) {
         if (currentRunId !== runIdRef.current || currentTurnId !== turnIdRef.current) {

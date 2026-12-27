@@ -1,3 +1,4 @@
+import { SUSPICION_THRESHOLDS } from '../constants/ui'
 import { getSceneConfig } from '../data/scenarios'
 import { getStoredAct1BranchResult, getStoredScars } from './storageService'
 import type {
@@ -218,18 +219,35 @@ export function validateAndParseLLMResponse(
 }
 
 /**
- * Deterministic game-rule enforcement: never grant victory before MIN_VALID_TURNS_FOR_VICTORY.
+ * Deterministic game-rule enforcement:
+ * - Never grant victory before MIN_VALID_TURNS_FOR_VICTORY.
+ * - Never grant victory if the turn raised suspicion (suspicion_delta > 0) or if resulting suspicion >= 75.
  */
 export function enforceTurnRules(
   response: LLMTurnResponse,
   validTurnsCount: number,
+  currentSuspicion?: number,
 ): LLMTurnResponse {
-  if (response.scene_status === 'victory' && validTurnsCount < MIN_VALID_TURNS_FOR_VICTORY) {
+  if (response.scene_status !== 'victory') {
+    return response
+  }
+
+  const nextSuspicion =
+    currentSuspicion !== undefined
+      ? Math.max(0, Math.min(100, currentSuspicion + response.suspicion_delta))
+      : undefined
+
+  if (
+    validTurnsCount < MIN_VALID_TURNS_FOR_VICTORY ||
+    response.suspicion_delta > 0 ||
+    (nextSuspicion !== undefined && nextSuspicion >= SUSPICION_THRESHOLDS.hostileMin)
+  ) {
     return {
       ...response,
       scene_status: 'ongoing',
     }
   }
+
   return response
 }
 
@@ -764,7 +782,7 @@ export async function generateNpcTurn({
           .replace(/\s*```$/, '')
         const parsed = JSON.parse(cleaned) as unknown
         const validated = validateAndParseLLMResponse(parsed, allowedScarIds)
-        return enforceTurnRules(validated, turnNumber)
+        return enforceTurnRules(validated, turnNumber, currentSuspicion)
       } catch (err) {
         console.warn(
           `[GeminiService] Strict JSON validation failed (attempt ${regenAttempt + 1}):`,

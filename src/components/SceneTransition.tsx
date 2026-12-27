@@ -28,6 +28,8 @@ export function SceneTransition({ scene, onComplete }: SceneTransitionProps) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' || event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault()
+        event.stopPropagation()
         onComplete()
       }
     }

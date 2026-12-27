@@ -516,7 +516,9 @@ export function AreneScreen({
           <div
             className={`relative ${Z_INDEX.hud} rounded-xl border border-rose-500/35 bg-zinc-950/95 p-3 backdrop-blur-md`}
           >
-            <p className="text-xs leading-relaxed text-rose-200">{apiError.message}</p>
+            <p className="noir-scroll max-h-24 overflow-y-auto text-xs leading-relaxed text-rose-200">
+              {apiError.message}
+            </p>
             <div className="mt-2 flex gap-2">
               {apiError.isAuthError && (
                 <button

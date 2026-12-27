@@ -191,6 +191,56 @@ export function removeStoredScar(
   return removeStoredScarsByIds([scarId], currentFallback)
 }
 
+/**
+ * Atomically apply both scar additions and mastered_scar_ids removals in a single localStorage write.
+ * Preserves previous React state if localStorage.setItem fails.
+ */
+export function updateStoredScarsAtomic({
+  addScars = [],
+  removeScarIds = [],
+  currentFallback,
+}: {
+  addScars?: StoredScar[]
+  removeScarIds?: string[]
+  currentFallback?: StoredScar[]
+}): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
+  const existing = currentFallback ?? getStoredScars()
+  const prevMastered = getMasteredScarsCount()
+
+  const removeSet = new Set(removeScarIds)
+  const afterRemoval =
+    removeSet.size > 0 ? existing.filter((scar) => !removeSet.has(scar.id)) : existing
+  const removedCount = existing.length - afterRemoval.length
+
+  const validIncoming = addScars.filter(isValidStoredScar)
+  if (removedCount === 0 && validIncoming.length === 0) {
+    return { ok: true, scars: existing, masteredCount: prevMastered }
+  }
+
+  const merged = [...validIncoming, ...afterRemoval]
+  const seenUpgrades = new Set<string>()
+  const deduplicated: StoredScar[] = []
+
+  for (const scar of merged) {
+    const key = scar.native_upgrade_de.trim().toLowerCase()
+    if (!key || seenUpgrades.has(key)) continue
+    seenUpgrades.add(key)
+    deduplicated.push(scar)
+    if (deduplicated.length >= 12) break
+  }
+
+  const nextMastered = prevMastered + removedCount
+  try {
+    localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(deduplicated))
+    if (removedCount > 0) {
+      localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
+    }
+    return { ok: true, scars: deduplicated, masteredCount: nextMastered }
+  } catch {
+    return { ok: false, scars: existing, masteredCount: prevMastered }
+  }
+}
+
 export function getStoredAct1BranchResult(): Act1BranchResult | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.lastAct1Branch)
