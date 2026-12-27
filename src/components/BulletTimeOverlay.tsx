@@ -7,6 +7,7 @@ interface BulletTimeOverlayProps {
   isOpen: boolean
   npcName: string
   turnData: LLMTurnResponse
+  immersive?: boolean
 }
 
 function renderHighlightedDialogue(dialogueDe: string, pivotWord: string) {
@@ -41,7 +42,7 @@ function renderHighlightedDialogue(dialogueDe: string, pivotWord: string) {
   )
 }
 
-export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverlayProps) {
+export function BulletTimeOverlay({ isOpen, npcName, turnData, immersive = false }: BulletTimeOverlayProps) {
   const wasOpenRef = useRef(false)
 
   useEffect(() => {
@@ -60,12 +61,12 @@ export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverl
       id="overlay-bullet-time"
       role="region"
       aria-label="Bullet-Time Sang-froid actif"
-      className={`pointer-events-none absolute inset-0 ${Z_INDEX.bulletTimeOverlay} flex flex-col justify-center bg-zinc-950/95 px-4 pt-16 pb-[88px] backdrop-blur-xl`}
+      className={`pointer-events-none absolute inset-0 ${Z_INDEX.bulletTimeOverlay} flex flex-col px-4 pt-16 pb-[88px] ${immersive ? 'justify-end bg-[#071219]/30' : 'justify-center bg-zinc-950/95 backdrop-blur-xl'}`}
     >
-      <div className="noir-scroll pointer-events-auto flex max-h-full flex-col justify-between gap-3.5 overflow-y-auto rounded-2xl border border-cyan-400/25 bg-zinc-950/95 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)]">
+      <div className={`noir-scroll pointer-events-auto flex flex-col justify-between gap-3.5 overflow-y-auto rounded-2xl border border-cyan-400/25 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)] ${immersive ? 'max-h-[76%] bg-zinc-950/90' : 'max-h-full bg-zinc-950/95'}`}>
         {/* Status Bar: Time Dilation 10% */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
-          <span className="font-mono text-[10.5px] font-semibold tracking-[0.2em] text-cyan-300 uppercase">
+        <div className={`flex items-center justify-between border-b border-white/[0.08] pb-2.5 ${immersive ? 'gap-2' : ''}`}>
+          <span className={`font-mono text-[10.5px] font-semibold text-cyan-300 uppercase ${immersive ? 'tracking-[0.07em] whitespace-nowrap' : 'tracking-[0.2em]'}`}>
             Sang-Froid · Chrono 10 %
           </span>
           <span className="font-mono text-[10px] text-slate-400">Relâcher pour reprendre</span>

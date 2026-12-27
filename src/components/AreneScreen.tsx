@@ -16,6 +16,7 @@ import { sfxService } from '../services/sfxService'
 import type { LLMTurnResponse, MicState, PlayMode } from '../types/game'
 import { getSuspicionTier } from './AmbientHalo'
 import { BulletTimeOverlay } from './BulletTimeOverlay'
+import { ImmersiveScene } from './immersive/ImmersiveScene'
 
 interface AreneScreenProps {
   npcName: string
@@ -108,6 +109,8 @@ export function AreneScreen({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   )
 
+  // Only Gleis 7 opts into the visual prototype; all other scenes retain the original renderer.
+  const isImmersive = sceneVisuals.immersiveScene === 'gleis7'
   const tier = getSuspicionTier(suspicion)
   const portraitMood = getTensionLevel(suspicion)
   const isMicActive = micState !== 'idle'
@@ -350,7 +353,7 @@ export function AreneScreen({
           : 'APPUYER POUR PARLER'
 
   const handleArenaPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
-    if (prefersReducedMotionRef.current || isBulletTimeActive) return
+    if (isImmersive || prefersReducedMotionRef.current || isBulletTimeActive) return
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1
@@ -362,6 +365,7 @@ export function AreneScreen({
   }
 
   const resetArenaDepth = () => {
+    if (isImmersive) return
     setDepthOffset((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }))
   }
 
@@ -393,6 +397,15 @@ export function AreneScreen({
       {/* ====================================================================
           FULL-BLEED HERO NPC PORTRAIT (2.5D pointer depth + persistent 3-img)
          ==================================================================== */}
+      {isImmersive ? (
+        <ImmersiveScene
+          npcName={npcName}
+          suspicion={suspicion}
+          bulletTime={isBulletTimeActive}
+          speaking={isNpcSpeaking}
+          interactionLocked={isMicActive || isLoading || isClosingBeat || apiError !== null}
+        />
+      ) : (
       <div
         id="arena-npc-portrait"
         className={`pointer-events-none absolute inset-x-0 top-0 h-[58%] overflow-hidden ${
@@ -512,6 +525,7 @@ export function AreneScreen({
           }`}
         />
       </div>
+      )}
 
       {/* ====================================================================
           TOP HUD: Chrono + Non-Numeric Suspicion Bar (Règle Zéro Cockpit)
@@ -553,7 +567,7 @@ export function AreneScreen({
       {/* ====================================================================
           BOTTOM STACK: Neo-Noir Dialogue Box + Thumb-Zone Controls
          ==================================================================== */}
-      <div className="mt-auto flex min-h-0 flex-col gap-2.5 px-4 pb-4">
+      <div className={`mt-auto flex min-h-0 flex-col gap-2.5 px-4 pb-4 ${isImmersive ? 'relative' : ''}`}>
         {vocalFallbackRequired && vocalFeedback && (
           <div
             className={`relative ${Z_INDEX.hud} rounded-xl border border-amber-400/30 bg-zinc-950/95 p-3 backdrop-blur-md`}
@@ -858,7 +872,7 @@ export function AreneScreen({
         </footer>
       </div>
 
-      <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} />
+      <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} immersive={isImmersive} />
     </main>
   )
 }

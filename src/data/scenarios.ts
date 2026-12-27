@@ -2,6 +2,7 @@ import type { VoicePersona } from '../constants/voices'
 import type { LLMTurnResponse, MunitionChunk, SceneId } from '../types/game'
 
 export interface SceneVisuals {
+  immersiveScene?: 'gleis7'
   backgroundUrl: string
   portraits: {
     calm: string
@@ -182,6 +183,7 @@ export const SCENE_1_CONFIG: SceneConfig = {
   voicePersona: 'male',
   ctaLabel: 'ENTRER SUR LE QUAI',
   visuals: {
+    immersiveScene: 'gleis7',
     backgroundUrl: '/assets/bg-gleis7.jpg',
     portraits: {
       calm: '/assets/weber-calm.jpg',
