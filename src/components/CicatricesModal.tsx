@@ -1,6 +1,8 @@
 import { BookOpen, Check, Volume2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { Z_INDEX } from '../constants/ui'
 import { getSceneConfig } from '../data/scenarios'
+import { useModalA11y } from '../hooks/useModalA11y'
 import { audioService } from '../services/audioService'
 import type { StoredScar } from '../types/game'
 
@@ -19,6 +21,14 @@ export function CicatricesModal({
 }: CicatricesModalProps) {
   const [speakingScarId, setSpeakingScarId] = useState<string | null>(null)
 
+  const handleClose = useCallback(() => {
+    audioService.stopSpeaking()
+    setSpeakingScarId(null)
+    onClose()
+  }, [onClose])
+
+  useModalA11y(isOpen, handleClose)
+
   if (!isOpen) return null
 
   const handlePlayScar = (scar: StoredScar) => {
@@ -35,15 +45,9 @@ export function CicatricesModal({
     })
   }
 
-  const handleClose = () => {
-    audioService.stopSpeaking()
-    setSpeakingScarId(null)
-    onClose()
-  }
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-md"
+      className={`fixed inset-0 ${Z_INDEX.modalCicatrices} flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-md`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-cicatrices-title"

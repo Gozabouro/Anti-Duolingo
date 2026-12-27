@@ -1,5 +1,7 @@
 import { Eye, EyeOff, KeyRound, Trash2, Volume2, X } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
+import { Z_INDEX } from '../constants/ui'
+import { useModalA11y } from '../hooks/useModalA11y'
 
 interface ApiKeyModalProps {
   isOpen: boolean
@@ -32,6 +34,8 @@ export function ApiKeyModal({
     }
   }, [isOpen, initialApiKey, initialElevenLabsKey])
 
+  useModalA11y(isOpen, onClose)
+
   if (!isOpen) return null
 
   const handleSubmit = (e: FormEvent) => {
@@ -56,7 +60,7 @@ export function ApiKeyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-5 backdrop-blur-md"
+      className={`fixed inset-0 ${Z_INDEX.modalApiKey} flex items-center justify-center bg-black/75 px-5 backdrop-blur-md`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-api-title"

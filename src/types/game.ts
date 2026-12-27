@@ -6,16 +6,25 @@ export type SceneId = 'scene_1_gleis_7' | 'scene_2a_ice' | 'scene_2b_hotel' | 's
 
 export type Act1Branch = 'scene_2a_ice' | 'scene_2b_hotel'
 
+export type SceneOutcome = 'victory' | 'defeat'
+
+export interface Act1BranchResult {
+  sceneId: Act1Branch
+  outcome: SceneOutcome
+}
+
 export interface Act1JourneyState {
-  branchVisited: Act1Branch | null
-  scene1Outcome: 'victory' | 'defeat' | null
-  branchOutcome: 'victory' | 'defeat' | null
-  scene3Outcome: 'victory' | 'defeat' | null
+  branchResult: Act1BranchResult | null
+  scene1Outcome: SceneOutcome | null
+  scene3Outcome: SceneOutcome | null
+  playedScenes: SceneId[]
 }
 
 export type SceneStatus = 'ongoing' | 'victory' | 'defeat'
 
-export type DefeatReason = 'timeout' | 'suspicion' | 'npc' | null
+export type RunEndReason = 'timeout' | 'suspicion_max' | 'npc_rejection' | 'victory'
+
+export type MicState = 'idle' | 'starting' | 'listening' | 'stopping'
 
 export interface MunitionChunk {
   id: string
@@ -50,6 +59,7 @@ export interface LLMTurnResponse {
   suspicion_delta: number
   scene_status: SceneStatus
   scar_detected: ScarDetected
+  mastered_scar_ids?: string[]
 }
 
 export interface DialogueTurnRecord {

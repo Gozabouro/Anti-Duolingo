@@ -34,14 +34,25 @@ class ProceduralSfxEngine {
   } | null {
     if (this.muted || this.micActive || typeof window === 'undefined') return null
 
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null
+      this.masterGain = null
+    }
+
     if (!this.ctx) {
       if (!allowCreate) return null
       const AudioCtx = window.AudioContext || window.webkitAudioContext
       if (!AudioCtx) return null
-      this.ctx = new AudioCtx()
-      this.masterGain = this.ctx.createGain()
-      this.masterGain.gain.setValueAtTime(MASTER_SFX_GAIN, this.ctx.currentTime)
-      this.masterGain.connect(this.ctx.destination)
+      try {
+        this.ctx = new AudioCtx()
+        this.masterGain = this.ctx.createGain()
+        this.masterGain.gain.setValueAtTime(MASTER_SFX_GAIN, this.ctx.currentTime)
+        this.masterGain.connect(this.ctx.destination)
+      } catch {
+        this.ctx = null
+        this.masterGain = null
+        return null
+      }
     }
 
     if (!this.masterGain) {
@@ -51,10 +62,16 @@ class ProceduralSfxEngine {
     }
 
     if (this.ctx.state === 'suspended') {
-      if (!allowCreate) return null
-      void this.ctx.resume().catch(() => {
-        // Autoplay policy will unlock on next direct gesture
-      })
+      if (allowCreate) {
+        void this.ctx.resume().catch(() => {
+          // Autoplay policy will unlock on next direct gesture
+        })
+      }
+      return null
+    }
+
+    if (this.ctx.state !== 'running') {
+      return null
     }
 
     const now = this.ctx.currentTime
@@ -140,11 +157,15 @@ class ProceduralSfxEngine {
     setStoredSfxMuted(muted)
     if (muted) {
       this.stopAllActive()
-    } else if (this.ctx && this.masterGain && !this.micActive) {
+    } else if (this.ctx && this.ctx.state === 'running' && this.masterGain && !this.micActive) {
       const now = this.ctx.currentTime
       this.masterGain.gain.cancelScheduledValues(now)
       this.masterGain.gain.setValueAtTime(MASTER_SFX_GAIN, now)
     }
+  }
+
+  isMicActive(): boolean {
+    return this.micActive
   }
 
   /** Block and silence all SFX while Android SpeechRecognition microphone is active. */
@@ -152,7 +173,7 @@ class ProceduralSfxEngine {
     this.micActive = active
     if (active) {
       this.stopAllActive()
-    } else if (this.ctx && this.masterGain && !this.muted) {
+    } else if (this.ctx && this.ctx.state === 'running' && this.masterGain && !this.muted) {
       const now = this.ctx.currentTime
       this.masterGain.gain.cancelScheduledValues(now)
       this.masterGain.gain.setValueAtTime(MASTER_SFX_GAIN, now)

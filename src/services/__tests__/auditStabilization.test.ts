@@ -1,0 +1,354 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  TapToTalkEngine,
+  type SpeechRecognitionErrorEventLike,
+  type SpeechRecognitionEventLike,
+  type SpeechRecognitionLike,
+} from '../audioService'
+import {
+  enforceTurnRules,
+  selectReinjectedScars,
+  validateAndParseLLMResponse,
+} from '../geminiService'
+import {
+  getStoredAct1BranchResult,
+  getStoredScars,
+  saveRunScars,
+  setStoredAct1BranchResult,
+} from '../storageService'
+import type { LLMTurnResponse, StoredScar } from '../../types/game'
+
+/* ============================================================================
+ * Minimal localStorage + window mock for deterministic Node Vitest execution
+ * ========================================================================== */
+
+function createMemoryStorage() {
+  const store = new Map<string, string>()
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value)
+    },
+    removeItem: (key: string) => {
+      store.delete(key)
+    },
+    clear: () => {
+      store.clear()
+    },
+  }
+}
+
+class MockSpeechRecognition implements SpeechRecognitionLike {
+  lang = ''
+  continuous = false
+  interimResults = false
+  maxAlternatives = 1
+  onstart: ((this: SpeechRecognitionLike, ev: Event) => void) | null = null
+  onresult: ((this: SpeechRecognitionLike, ev: SpeechRecognitionEventLike) => void) | null = null
+  onerror: ((this: SpeechRecognitionLike, ev: SpeechRecognitionErrorEventLike) => void) | null = null
+  onend: ((this: SpeechRecognitionLike, ev: Event) => void) | null = null
+
+  startCalls = 0
+  stopCalls = 0
+  abortCalls = 0
+
+  start(): void {
+    this.startCalls += 1
+    this.onstart?.call(this, new Event('start'))
+  }
+
+  stop(): void {
+    this.stopCalls += 1
+  }
+
+  abort(): void {
+    this.abortCalls += 1
+  }
+
+  emitTranscript(text: string, isFinal = true): void {
+    const event = {
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: {
+          isFinal,
+          length: 1,
+          0: { transcript: text, confidence: 0.95 },
+        },
+      },
+    } as unknown as SpeechRecognitionEventLike
+    this.onresult?.call(this, event)
+  }
+
+  emitEnd(): void {
+    this.onend?.call(this, new Event('end'))
+  }
+
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  dispatchEvent(): boolean {
+    return true
+  }
+}
+
+function makeValidPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    dialogue_de: 'Wo ist Ihre Tasche?',
+    pivot_word: 'Tasche',
+    pivot_hint_fr: 'sac',
+    safe_chunk_de: 'Ich suche meine Tasche.',
+    risky_chunk_de: 'Meine Tasche ist hier, bitte!',
+    risky_chunk_hint_fr: 'Dire que votre sac est ici',
+    suspicion_delta: -10,
+    scene_status: 'ongoing',
+    scar_detected: {
+      triggered: false,
+      player_attempt: '',
+      native_upgrade_de: '',
+      context_fr: '',
+    },
+    mastered_scar_ids: [],
+    ...overrides,
+  }
+}
+
+/* ============================================================================
+ * 1. STRICT GEMINI JSON VALIDATION (P0-06)
+ * ========================================================================== */
+
+describe('Gemini strict JSON validation (P0-06)', () => {
+  it('accepts a valid payload and filters mastered_scar_ids against active scars', () => {
+    const allowed = new Set(['scar-1'])
+    const parsed = validateAndParseLLMResponse(
+      makeValidPayload({ mastered_scar_ids: ['scar-1', 'unknown-id'] }),
+      allowed,
+    )
+    expect(parsed.dialogue_de).toBe('Wo ist Ihre Tasche?')
+    expect(parsed.suspicion_delta).toBe(-10)
+    expect(parsed.scar_detected.triggered).toBe(false)
+    expect(parsed.mastered_scar_ids).toEqual(['scar-1'])
+  })
+
+  it('rejects non-boolean scar_detected.triggered such as {} or "false"', () => {
+    expect(() =>
+      validateAndParseLLMResponse(
+        makeValidPayload({
+          scar_detected: {
+            triggered: {},
+            player_attempt: 'test',
+            native_upgrade_de: 'Moment, bitte!',
+            context_fr: 'test',
+          },
+        }),
+      ),
+    ).toThrow(/booléen strict/i)
+
+    expect(() =>
+      validateAndParseLLMResponse(
+        makeValidPayload({
+          scar_detected: {
+            triggered: 'false',
+            player_attempt: '',
+            native_upgrade_de: '',
+            context_fr: '',
+          },
+        }),
+      ),
+    ).toThrow(/booléen strict/i)
+  })
+
+  it('rejects out-of-range suspicion_delta and invalid scene_status', () => {
+    expect(() =>
+      validateAndParseLLMResponse(makeValidPayload({ suspicion_delta: 99 })),
+    ).toThrow(/hors bornes/i)
+
+    expect(() =>
+      validateAndParseLLMResponse(makeValidPayload({ scene_status: 'won' })),
+    ).toThrow(/scene_status/i)
+  })
+})
+
+/* ============================================================================
+ * 2. DETERMINISTIC VICTORY RULE (P0-08)
+ * ========================================================================== */
+
+describe('Deterministic victory rule (P0-08)', () => {
+  it('blocks victory before 2 valid turns and allows it at turn >= 2', () => {
+    const victoryTurn = validateAndParseLLMResponse(
+      makeValidPayload({ scene_status: 'victory' }),
+    ) as LLMTurnResponse
+
+    expect(enforceTurnRules(victoryTurn, 1).scene_status).toBe('ongoing')
+    expect(enforceTurnRules(victoryTurn, 2).scene_status).toBe('victory')
+    expect(enforceTurnRules(victoryTurn, 3).scene_status).toBe('victory')
+  })
+})
+
+/* ============================================================================
+ * 3. STRICT MIC FSM (P0-02, P0-03, P1-01)
+ * ========================================================================== */
+
+describe('TapToTalkEngine strict Mic FSM (P0-02, P0-03, P1-01)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps micActive true until actual onend and preserves transcript across 3 rapid taps', () => {
+    const instances: MockSpeechRecognition[] = []
+    let micActive = false
+    const finalResults: string[] = []
+
+    const engine = new TapToTalkEngine({
+      onMicBusyChange: (busy) => {
+        micActive = busy
+      },
+      getConstructor: () =>
+        class extends MockSpeechRecognition {
+          constructor() {
+            super()
+            instances.push(this)
+          }
+        },
+    })
+
+    // Tap 1: start listening
+    const started1 = engine.start({
+      onFinalResult: (text) => finalResults.push(text),
+    })
+    expect(started1).toBe(true)
+    expect(engine.getState()).toBe('listening')
+    expect(micActive).toBe(true)
+
+    // User speaks German chunk
+    instances[0]?.emitTranscript('Ich suche meine Tasche', true)
+
+    // Tap 2: stop -> enters 'stopping', micActive MUST remain true until onend!
+    engine.stop()
+    expect(engine.getState()).toBe('stopping')
+    expect(micActive).toBe(true)
+
+    // Tap 3 (rapid tap while stopping): MUST be rejected and NOT lose transcript
+    const startedDuringStop = engine.start({
+      onFinalResult: (text) => finalResults.push(text),
+    })
+    expect(startedDuringStop).toBe(false)
+    expect(instances).toHaveLength(1)
+    expect(engine.getState()).toBe('stopping')
+    expect(micActive).toBe(true)
+
+    // Native Android onend finally fires -> returns to idle, releases micActive, emits transcript
+    instances[0]?.emitEnd()
+    expect(engine.getState()).toBe('idle')
+    expect(micActive).toBe(false)
+    expect(finalResults).toEqual(['Ich suche meine Tasche'])
+  })
+})
+
+/* ============================================================================
+ * 4. STORAGE PERSISTENCE & FULL ACT 1 BRANCH RESET (P1-15, P1-18, P1-19)
+ * ========================================================================== */
+
+describe('storageService Act 1 reset and scar resilience (P1-15, P1-18, P1-19)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createMemoryStorage())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('persists structured Act 1 branch result and genuinely clears it on null reset', () => {
+    setStoredAct1BranchResult({ sceneId: 'scene_2a_ice', outcome: 'defeat' })
+    expect(getStoredAct1BranchResult()).toEqual({ sceneId: 'scene_2a_ice', outcome: 'defeat' })
+
+    setStoredAct1BranchResult(null)
+    expect(getStoredAct1BranchResult()).toBeNull()
+  })
+
+  it('filters corrupted localStorage scars and preserves previous state on write failure', () => {
+    const validScar: StoredScar = {
+      id: 'scar-valid-1',
+      sceneId: 'scene_1_gleis_7',
+      createdAt: 1700000000000,
+      player_attempt: 'mon sac',
+      native_upgrade_de: 'Ich suche meine Tasche.',
+      context_fr: 'Expliquer simplement que vous cherchez votre sac.',
+    }
+
+    localStorage.setItem(
+      'gleis7_scars_v1',
+      JSON.stringify([validScar, { bad: true }, { id: '', sceneId: 'invalid_scene' }]),
+    )
+    expect(getStoredScars()).toEqual([validScar])
+
+    // Simulate localStorage quota error during saveRunScars
+    const failingStorage = {
+      ...createMemoryStorage(),
+      getItem: localStorage.getItem.bind(localStorage),
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+    }
+    vi.stubGlobal('localStorage', failingStorage)
+
+    const incoming: StoredScar = {
+      id: 'scar-new-2',
+      sceneId: 'scene_2b_hotel',
+      createdAt: 1700000005000,
+      player_attempt: 'chambre',
+      native_upgrade_de: 'Ich brauche ein Zimmer.',
+      context_fr: 'Demander une chambre.',
+    }
+    const result = saveRunScars([incoming], [validScar])
+    expect(result.ok).toBe(false)
+    expect(result.scars).toEqual([validScar])
+  })
+
+  it('selects reinjected scars by recency without arbitrarily favoring or excluding Gleis 7', () => {
+    const scars: StoredScar[] = [
+      {
+        id: 'old-gleis',
+        sceneId: 'scene_1_gleis_7',
+        createdAt: 1000,
+        player_attempt: 'a',
+        native_upgrade_de: 'Moment, bitte!',
+        context_fr: 'a',
+      },
+      {
+        id: 'recent-hotel',
+        sceneId: 'scene_2b_hotel',
+        createdAt: 3000,
+        player_attempt: 'b',
+        native_upgrade_de: 'Ich brauche ein Zimmer.',
+        context_fr: 'b',
+      },
+      {
+        id: 'recent-ice',
+        sceneId: 'scene_2a_ice',
+        createdAt: 2000,
+        player_attempt: 'c',
+        native_upgrade_de: 'Ich habe keinen Akku.',
+        context_fr: 'c',
+      },
+    ]
+
+    // In Scene 3, most recent scars (hotel, ice) are picked — Gleis 7 is NOT arbitrarily forced first
+    expect(selectReinjectedScars(scars, 'scene_3_cafe', 2).map((s) => s.id)).toEqual([
+      'recent-hotel',
+      'recent-ice',
+    ])
+
+    // When replaying Gleis 7, scars are still reinjected (not excluded!)
+    expect(selectReinjectedScars(scars, 'scene_1_gleis_7', 2).map((s) => s.id)).toEqual([
+      'recent-hotel',
+      'recent-ice',
+    ])
+  })
+})

@@ -1,5 +1,7 @@
 import { ArrowRight, BookOpen, Clock, ShieldAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Z_INDEX } from '../constants/ui'
+import { useModalA11y } from '../hooks/useModalA11y'
 import { sfxService } from '../services/sfxService'
 
 interface OnboardingModalProps {
@@ -40,23 +42,12 @@ export function OnboardingModal({ isOpen, onFinish }: OnboardingModalProps) {
     }
   }, [isOpen])
 
-  // Close cleanly on Escape key while blocking background interactions
-  useEffect(() => {
-    if (!isOpen) return
+  const handleEscapeClose = useCallback(() => {
+    sfxService.playUiTap()
+    onFinish()
+  }, [onFinish])
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        sfxService.playUiTap()
-        onFinish()
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isOpen, onFinish])
+  useModalA11y(isOpen, handleEscapeClose)
 
   if (!isOpen) return null
 
@@ -84,7 +75,7 @@ export function OnboardingModal({ isOpen, onFinish }: OnboardingModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-title"
-      className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-zinc-950/92 px-4 py-4 backdrop-blur-xl"
+      className={`pointer-events-auto absolute inset-0 ${Z_INDEX.modalOnboarding} flex items-center justify-center bg-zinc-950/92 px-4 py-4 backdrop-blur-xl`}
     >
       <div className="noir-scroll flex max-h-[90dvh] w-full flex-col justify-between overflow-y-auto rounded-2xl border border-white/[0.08] bg-zinc-950/95 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.9)]">
         {/* Top Bar: 3-Segment Progress Bar + Passer */}

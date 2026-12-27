@@ -9,30 +9,35 @@ import { PlanqueScreen } from './components/PlanqueScreen'
 import { SceneTransition } from './components/SceneTransition'
 import { getSceneConfig, pickOpeningTurn } from './data/scenarios'
 import { audioService, type VoicePersona } from './services/audioService'
-import { GeminiServiceError, generateNpcTurn } from './services/geminiService'
+import {
+  GeminiServiceError,
+  generateNpcTurn,
+  selectReinjectedScars,
+} from './services/geminiService'
 import { sfxService } from './services/sfxService'
 import {
   getMasteredScarsCount,
   getOnboardingSeen,
-  getStoredAct1Branch,
+  getStoredAct1BranchResult,
   getStoredApiKey,
   getStoredElevenLabsKey,
   getStoredPlayMode,
   getStoredScars,
   removeStoredScar,
+  removeStoredScarsByIds,
   saveRunScars,
   setOnboardingSeen,
-  setStoredAct1Branch,
+  setStoredAct1BranchResult,
   setStoredApiKey,
   setStoredElevenLabsKey,
   setStoredPlayMode,
 } from './services/storageService'
 import type {
   Act1JourneyState,
-  DefeatReason,
   DialogueTurnRecord,
   LLMTurnResponse,
   PlayMode,
+  RunEndReason,
   SceneId,
   ScreenId,
   StoredScar,
@@ -48,10 +53,10 @@ export default function App() {
     getMasteredScarsCount(),
   )
   const [act1Journey, setAct1Journey] = useState<Act1JourneyState>(() => ({
-    branchVisited: getStoredAct1Branch(),
+    branchResult: getStoredAct1BranchResult(),
     scene1Outcome: null,
-    branchOutcome: null,
     scene3Outcome: null,
+    playedScenes: [],
   }))
 
   // Active scenario (Scene 1: Gleis 7 -> Scene 2A/2B -> Scene 3: Café Mitte)
@@ -63,7 +68,7 @@ export default function App() {
     audioService.setElevenLabsApiKey(elevenLabsKey)
   }, [elevenLabsKey])
 
-  // API Key, Onboarding & Carnet de Cicatrices modal state
+  // Modals & settings state
   const [isApiModalOpen, setIsApiModalOpen] = useState(false)
   const [isCicatricesModalOpen, setIsCicatricesModalOpen] = useState(false)
   const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => !getOnboardingSeen())
@@ -82,7 +87,7 @@ export default function App() {
   const [bulletTimeUsedThisTurn, setBulletTimeUsedThisTurn] = useState(false)
   const [isBulletTimeActive, setIsBulletTimeActive] = useState(false)
 
-  // Audio playback state (synchronized with soundwave & 5s post-audio ephemeral text)
+  // Audio playback state
   const [isNpcSpeaking, setIsNpcSpeaking] = useState(false)
 
   // Turn & conversation state
@@ -101,13 +106,25 @@ export default function App() {
   const [apiError, setApiError] = useState<{ message: string; isAuthError: boolean } | null>(null)
   const [lastFailedInput, setLastFailedInput] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<'victory' | 'defeat'>('defeat')
-  const [defeatReason, setDefeatReason] = useState<DefeatReason>(null)
+  const [endReason, setEndReason] = useState<RunEndReason>('timeout')
 
-  // Refs for accurate frame-delta chrono & clean timeouts
+  // Session isolation, monotonic chrono & cleanup refs
+  const runIdRef = useRef(0)
+  const turnIdRef = useRef(0)
+  const finalizedRunIdRef = useRef<number | null>(null)
+  const remainingMsRef = useRef(activeScene.durationMs)
+  const geminiAbortRef = useRef<AbortController | null>(null)
+  const pendingOpeningSpeechRef = useRef<{
+    runId: number
+    text: string
+    persona: VoicePersona
+  } | null>(null)
+
   const isBulletTimeRef = useRef(isBulletTimeActive)
   const isNpcSpeakingRef = useRef(isNpcSpeaking)
   const isChronoPausedRef = useRef(false)
   const runScarsRef = useRef<StoredScar[]>(runScars)
+  const storedScarsRef = useRef<StoredScar[]>(storedScars)
   const closingTimeoutRef = useRef<number | null>(null)
   const scarSfxTimeoutRef = useRef<number | null>(null)
 
@@ -115,9 +132,39 @@ export default function App() {
     setTransitionScene({ id: sceneId, key: Date.now() })
   }, [])
 
+  const speakNpcLine = useCallback(
+    (dialogueDe: string, voicePersona: VoicePersona, immediate = false) => {
+      if (audioService.getMicState() !== 'idle') {
+        setIsNpcSpeaking(false)
+        return
+      }
+      setDialogueAgeMs(0)
+      setIsNpcSpeaking(true)
+      audioService.speakGerman(dialogueDe, {
+        rate: 0.9,
+        voicePersona,
+        immediate,
+        onStart: () => {
+          setIsNpcSpeaking(true)
+          setDialogueAgeMs(0)
+        },
+        onEnd: () => {
+          setIsNpcSpeaking(false)
+          setDialogueAgeMs(0)
+        },
+      })
+    },
+    [],
+  )
+
   const handleCompleteTransition = useCallback(() => {
     setTransitionScene(null)
-  }, [])
+    const pending = pendingOpeningSpeechRef.current
+    if (pending && pending.runId === runIdRef.current) {
+      pendingOpeningSpeechRef.current = null
+      speakNpcLine(pending.text, pending.persona, true)
+    }
+  }, [speakNpcLine])
 
   useEffect(() => {
     isBulletTimeRef.current = isBulletTimeActive
@@ -143,71 +190,45 @@ export default function App() {
   }, [runScars])
 
   useEffect(() => {
+    storedScarsRef.current = storedScars
+  }, [storedScars])
+
+  useEffect(() => {
     return () => {
+      runIdRef.current += 1
+      if (geminiAbortRef.current) {
+        geminiAbortRef.current.abort()
+        geminiAbortRef.current = null
+      }
       if (closingTimeoutRef.current !== null) {
         window.clearTimeout(closingTimeoutRef.current)
       }
       if (scarSfxTimeoutRef.current !== null) {
         window.clearTimeout(scarSfxTimeoutRef.current)
       }
-      audioService.stopAll()
-      sfxService.stopAllActive()
+      pendingOpeningSpeechRef.current = null
+      audioService.stopAllMedia()
     }
   }, [])
 
-  const speakNpcLine = useCallback(
-    (dialogueDe: string, voicePersona: VoicePersona, immediate = false) => {
-      setDialogueAgeMs(0)
-      setIsNpcSpeaking(true)
-      audioService.speakGerman(dialogueDe, {
-        rate: 0.9,
-        voicePersona,
-        immediate,
-        onStart: () => {
-          setIsNpcSpeaking(true)
-          setDialogueAgeMs(0)
-        },
-        onEnd: () => {
-          setIsNpcSpeaking(false)
-          setDialogueAgeMs(0)
-        },
-      })
-    },
-    [],
-  )
-
   const finalizeRun = useCallback(
-    (finalOutcome: 'victory' | 'defeat', reason: DefeatReason, scarsToSave: StoredScar[]) => {
-      if (scarSfxTimeoutRef.current !== null) {
-        window.clearTimeout(scarSfxTimeoutRef.current)
-        scarSfxTimeoutRef.current = null
+    (
+      expectedRunId: number,
+      finalOutcome: 'victory' | 'defeat',
+      reason: RunEndReason,
+      scarsToSave: StoredScar[],
+    ) => {
+      // Synchronous lock: never finalize a stale run or finalize the same run twice
+      if (expectedRunId !== runIdRef.current || finalizedRunIdRef.current === expectedRunId) {
+        return
       }
-      audioService.stopAll()
-      setIsNpcSpeaking(false)
-      setIsBulletTimeActive(false)
-      setIsClosingBeat(false)
-      const critical = scarsToSave.slice(0, 2)
-      const updatedAll = saveRunScars(critical)
-      setStoredScars(updatedAll)
-      setOutcome(finalOutcome)
-      setDefeatReason(reason)
-      setAct1Journey((prev) => {
-        if (activeSceneId === 'scene_1_gleis_7') {
-          return { ...prev, scene1Outcome: finalOutcome }
-        }
-        if (activeSceneId === 'scene_2a_ice' || activeSceneId === 'scene_2b_hotel') {
-          setStoredAct1Branch(activeSceneId)
-          return { ...prev, branchVisited: activeSceneId, branchOutcome: finalOutcome }
-        }
-        return { ...prev, scene3Outcome: finalOutcome }
-      })
-      setScreen('autopsie')
-    },
-    [activeSceneId],
-  )
+      finalizedRunIdRef.current = expectedRunId
+      pendingOpeningSpeechRef.current = null
 
-  const launchSceneRun = useCallback(
-    (sceneId: SceneId = activeSceneId) => {
+      if (geminiAbortRef.current) {
+        geminiAbortRef.current.abort()
+        geminiAbortRef.current = null
+      }
       if (closingTimeoutRef.current !== null) {
         window.clearTimeout(closingTimeoutRef.current)
         closingTimeoutRef.current = null
@@ -217,20 +238,77 @@ export default function App() {
         scarSfxTimeoutRef.current = null
       }
 
-      if (sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel') {
-        setStoredAct1Branch(sceneId)
-        setAct1Journey((prev) => ({ ...prev, branchVisited: sceneId }))
+      audioService.stopAllMedia()
+      setIsNpcSpeaking(false)
+      setIsBulletTimeActive(false)
+      setIsClosingBeat(false)
+
+      const critical = scarsToSave.slice(0, 2)
+      const saveResult = saveRunScars(critical, storedScarsRef.current)
+      if (saveResult.ok) {
+        setStoredScars(saveResult.scars)
+      }
+
+      setOutcome(finalOutcome)
+      setEndReason(reason)
+
+      setAct1Journey((prev) => {
+        const nextPlayed = prev.playedScenes.includes(activeSceneId)
+          ? prev.playedScenes
+          : [...prev.playedScenes, activeSceneId]
+
+        if (activeSceneId === 'scene_1_gleis_7') {
+          return { ...prev, scene1Outcome: finalOutcome, playedScenes: nextPlayed }
+        }
+        if (activeSceneId === 'scene_2a_ice' || activeSceneId === 'scene_2b_hotel') {
+          const branchResult = { sceneId: activeSceneId, outcome: finalOutcome }
+          setStoredAct1BranchResult(branchResult)
+          return { ...prev, branchResult, playedScenes: nextPlayed }
+        }
+        return { ...prev, scene3Outcome: finalOutcome, playedScenes: nextPlayed }
+      })
+
+      setScreen('autopsie')
+    },
+    [activeSceneId],
+  )
+
+  const launchSceneRun = useCallback(
+    (sceneId: SceneId = activeSceneId) => {
+      const nextRunId = ++runIdRef.current
+      turnIdRef.current += 1
+      finalizedRunIdRef.current = null
+
+      if (geminiAbortRef.current) {
+        geminiAbortRef.current.abort()
+        geminiAbortRef.current = null
+      }
+      if (closingTimeoutRef.current !== null) {
+        window.clearTimeout(closingTimeoutRef.current)
+        closingTimeoutRef.current = null
+      }
+      if (scarSfxTimeoutRef.current !== null) {
+        window.clearTimeout(scarSfxTimeoutRef.current)
+        scarSfxTimeoutRef.current = null
       }
 
       const scene = getSceneConfig(sceneId)
       const opening = pickOpeningTurn(sceneId)
 
-      // Unlock Web Audio API (ambience + SFX) & TTS synchronously inside the user's click gesture
+      // Unlock Web Audio API (SFX + ambience) synchronously inside the user's click gesture;
+      // defer opening NPC speech until SceneTransition finishes so voice aligns with the reveal.
+      audioService.cancelPushToTalk()
+      audioService.stopSpeaking()
       sfxService.unlock()
       audioService.startStationAmbience()
       audioService.setBulletTimeFilter(false)
-      speakNpcLine(opening.dialogue_de, scene.voicePersona, true)
+      pendingOpeningSpeechRef.current = {
+        runId: nextRunId,
+        text: opening.dialogue_de,
+        persona: scene.voicePersona,
+      }
 
+      remainingMsRef.current = scene.durationMs
       setActiveSceneId(sceneId)
       setRemainingMs(scene.durationMs)
       setSuspicion(scene.initialSuspicion)
@@ -238,6 +316,7 @@ export default function App() {
       setBulletTimeCharges(scene.initialBulletTimeCharges)
       setBulletTimeUsedThisTurn(false)
       setIsBulletTimeActive(false)
+      setIsNpcSpeaking(false)
       setCurrentTurn(opening)
       setDialogueAgeMs(0)
       setHistory([
@@ -253,49 +332,54 @@ export default function App() {
       setIsClosingBeat(false)
       setApiError(null)
       setLastFailedInput(null)
-      setDefeatReason(null)
+      setEndReason('timeout')
       setScreen('arene')
       triggerSceneTransition(sceneId)
     },
-    [activeSceneId, speakNpcLine, triggerSceneTransition],
+    [activeSceneId, triggerSceneTransition],
   )
 
-  // High-precision countdown & post-audio ephemeral text age loop (slows to 10% during Bullet-Time)
+  // Monotonic countdown using performance.now() (uncapped delta, pure state updates)
   useEffect(() => {
-    if (screen !== 'arene' || isLoading || apiError !== null || isClosingBeat || isApiModalOpen) {
+    if (
+      screen !== 'arene' ||
+      isLoading ||
+      apiError !== null ||
+      isClosingBeat ||
+      isApiModalOpen ||
+      transitionScene !== null
+    ) {
       return
     }
 
+    const activeRunId = runIdRef.current
     let lastTick = performance.now()
 
     const intervalId = window.setInterval(() => {
-      if (isChronoPausedRef.current) {
+      if (isChronoPausedRef.current || activeRunId !== runIdRef.current) {
         lastTick = performance.now()
         return
       }
 
       const now = performance.now()
-      const dt = Math.min(250, Math.max(0, now - lastTick))
+      const dt = Math.max(0, now - lastTick)
       lastTick = now
 
       const bulletActive = isBulletTimeRef.current
       const timeFactor = bulletActive ? activeScene.bulletTimeSlowFactor : 1
 
-      // Keep ephemeral text at 100% visibility while NPC is speaking or in Bullet-Time;
-      // only start the 5-second fade countdown AFTER audio playback finishes.
       setDialogueAgeMs((prevAge) =>
         bulletActive || isNpcSpeakingRef.current ? 0 : prevAge + dt,
       )
 
-      setRemainingMs((prevRemaining) => {
-        const next = prevRemaining - dt * timeFactor
-        if (next <= 0) {
-          window.clearInterval(intervalId)
-          finalizeRun('defeat', 'timeout', runScarsRef.current)
-          return 0
-        }
-        return next
-      })
+      const nextRemaining = Math.max(0, remainingMsRef.current - dt * timeFactor)
+      remainingMsRef.current = nextRemaining
+      setRemainingMs(nextRemaining)
+
+      if (nextRemaining <= 0) {
+        window.clearInterval(intervalId)
+        finalizeRun(activeRunId, 'defeat', 'timeout', runScarsRef.current)
+      }
     }, 50)
 
     return () => {
@@ -307,6 +391,7 @@ export default function App() {
     apiError,
     isClosingBeat,
     isApiModalOpen,
+    transitionScene,
     activeScene.bulletTimeSlowFactor,
     finalizeRun,
   ])
@@ -354,15 +439,21 @@ export default function App() {
   )
 
   const handleStartBulletTime = useCallback(() => {
-    if (isClosingBeat || isLoading || apiError !== null) return
-    // Strictly locked once all 3 Sang-froid charges are depleted
+    if (isClosingBeat || isLoading || apiError !== null || transitionScene !== null) return
     if (bulletTimeCharges <= 0) return
     if (!bulletTimeUsedThisTurn) {
       setBulletTimeCharges((prev) => Math.max(0, prev - 1))
       setBulletTimeUsedThisTurn(true)
     }
     setIsBulletTimeActive(true)
-  }, [isClosingBeat, isLoading, apiError, bulletTimeUsedThisTurn, bulletTimeCharges])
+  }, [
+    isClosingBeat,
+    isLoading,
+    apiError,
+    transitionScene,
+    bulletTimeUsedThisTurn,
+    bulletTimeCharges,
+  ])
 
   const handleEndBulletTime = useCallback(() => {
     setIsBulletTimeActive(false)
@@ -372,6 +463,15 @@ export default function App() {
     async (playerText: string) => {
       const cleanInput = playerText.trim()
       if (!cleanInput || isLoading || isClosingBeat) return
+
+      const currentRunId = runIdRef.current
+      const currentTurnId = ++turnIdRef.current
+
+      if (geminiAbortRef.current) {
+        geminiAbortRef.current.abort()
+      }
+      const abortController = new AbortController()
+      geminiAbortRef.current = abortController
 
       // Freeze countdown immediately before async Gemini request begins
       isChronoPausedRef.current = true
@@ -386,13 +486,19 @@ export default function App() {
         const response = await generateNpcTurn({
           apiKey,
           sceneId: activeSceneId,
-          previousBranch: act1Journey.branchVisited,
+          previousBranchResult: act1Journey.branchResult,
           history,
           playerInput: cleanInput,
           currentSuspicion: suspicion,
-          remainingSeconds: remainingMs / 1000,
+          remainingSeconds: remainingMsRef.current / 1000,
           turnNumber,
+          signal: abortController.signal,
         })
+
+        // Ignore stale async response from a previous run or superseded turn
+        if (currentRunId !== runIdRef.current || currentTurnId !== turnIdRef.current) {
+          return
+        }
 
         setLastFailedInput(null)
         setCurrentTurn(response)
@@ -404,6 +510,18 @@ export default function App() {
           { role: 'user', text: cleanInput },
           { role: 'model', text: response.dialogue_de, rawResponse: response },
         ])
+
+        // Auto-archive any reinjected scars mastered by the player in this turn
+        if (response.mastered_scar_ids && response.mastered_scar_ids.length > 0) {
+          const masteredResult = removeStoredScarsByIds(
+            response.mastered_scar_ids,
+            storedScarsRef.current,
+          )
+          if (masteredResult.ok) {
+            setStoredScars(masteredResult.scars)
+            setMasteredScarsCount(masteredResult.masteredCount)
+          }
+        }
 
         let updatedRunScars = runScarsRef.current
         let newScarCreated = false
@@ -432,7 +550,6 @@ export default function App() {
           setSuspicionSpikeKey((prev) => prev + 1)
         }
 
-        // Play tense scar cue (spaced by 320ms if it immediately follows playTensionHit)
         if (newScarCreated) {
           if (scarSfxTimeoutRef.current !== null) {
             window.clearTimeout(scarSfxTimeoutRef.current)
@@ -440,38 +557,45 @@ export default function App() {
           if (response.suspicion_delta > 0) {
             scarSfxTimeoutRef.current = window.setTimeout(() => {
               scarSfxTimeoutRef.current = null
-              sfxService.playDefeat()
+              if (currentRunId === runIdRef.current) {
+                sfxService.playDefeat()
+              }
             }, 320)
           } else {
             sfxService.playDefeat()
           }
         }
 
-        // Speak NPC's new line automatically in de-DE with scene persona
         speakNpcLine(response.dialogue_de, activeScene.voicePersona, false)
 
         if (response.scene_status === 'victory' && nextSuspicion < 100) {
           setSuspicion(nextSuspicion)
           setIsClosingBeat(true)
           closingTimeoutRef.current = window.setTimeout(() => {
-            finalizeRun('victory', null, updatedRunScars)
+            finalizeRun(currentRunId, 'victory', 'victory', updatedRunScars)
           }, 2200)
           return
         }
 
         if (nextSuspicion >= 100 || response.scene_status === 'defeat') {
           const terminalSuspicion = nextSuspicion >= 100 ? 100 : Math.max(nextSuspicion, 88)
-          const reason: DefeatReason = nextSuspicion >= 100 ? 'suspicion' : 'npc'
+          const reason: RunEndReason = nextSuspicion >= 100 ? 'suspicion_max' : 'npc_rejection'
           setSuspicion(terminalSuspicion)
           setIsClosingBeat(true)
           closingTimeoutRef.current = window.setTimeout(() => {
-            finalizeRun('defeat', reason, updatedRunScars)
+            finalizeRun(currentRunId, 'defeat', reason, updatedRunScars)
           }, 2200)
           return
         }
 
         setSuspicion(nextSuspicion)
       } catch (err) {
+        if (currentRunId !== runIdRef.current || currentTurnId !== turnIdRef.current) {
+          return
+        }
+        if (err instanceof GeminiServiceError && err.isAborted) {
+          return
+        }
         if (err instanceof GeminiServiceError) {
           setApiError({ message: err.message, isAuthError: err.isAuthError })
         } else {
@@ -481,18 +605,19 @@ export default function App() {
           })
         }
       } finally {
-        setIsLoading(false)
+        if (currentRunId === runIdRef.current && currentTurnId === turnIdRef.current) {
+          setIsLoading(false)
+        }
       }
     },
     [
       apiKey,
       activeSceneId,
       activeScene.voicePersona,
-      act1Journey.branchVisited,
+      act1Journey.branchResult,
       history,
       isClosingBeat,
       isLoading,
-      remainingMs,
       suspicion,
       turnNumber,
       finalizeRun,
@@ -509,16 +634,33 @@ export default function App() {
   }, [lastFailedInput, submitPlayerTurn])
 
   const openPlanqueForScene = useCallback((sceneId: SceneId) => {
+    runIdRef.current += 1
+    turnIdRef.current += 1
+    finalizedRunIdRef.current = null
+    pendingOpeningSpeechRef.current = null
+
+    if (geminiAbortRef.current) {
+      geminiAbortRef.current.abort()
+      geminiAbortRef.current = null
+    }
     if (closingTimeoutRef.current !== null) {
       window.clearTimeout(closingTimeoutRef.current)
       closingTimeoutRef.current = null
     }
+    if (scarSfxTimeoutRef.current !== null) {
+      window.clearTimeout(scarSfxTimeoutRef.current)
+      scarSfxTimeoutRef.current = null
+    }
+
     const targetScene = getSceneConfig(sceneId)
-    audioService.stopAll()
+    audioService.stopAllMedia()
+    remainingMsRef.current = targetScene.durationMs
     setIsNpcSpeaking(false)
     setIsBulletTimeActive(false)
     setIsClosingBeat(false)
+    setIsLoading(false)
     setApiError(null)
+    setLastFailedInput(null)
     setActiveSceneId(sceneId)
     setSuspicion(targetScene.initialSuspicion)
     setRemainingMs(targetScene.durationMs)
@@ -545,20 +687,23 @@ export default function App() {
   }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleRestartAct1 = useCallback(() => {
+    setStoredAct1BranchResult(null)
     setAct1Journey({
-      branchVisited: null,
+      branchResult: null,
       scene1Outcome: null,
-      branchOutcome: null,
       scene3Outcome: null,
+      playedScenes: [],
     })
     openPlanqueForScene('scene_1_gleis_7')
     triggerSceneTransition('scene_1_gleis_7')
   }, [openPlanqueForScene, triggerSceneTransition])
 
   const handleMarkScarMastered = useCallback((scarId: string) => {
-    const updated = removeStoredScar(scarId)
-    setStoredScars(updated)
-    setMasteredScarsCount(getMasteredScarsCount())
+    const result = removeStoredScar(scarId, storedScarsRef.current)
+    if (result.ok) {
+      setStoredScars(result.scars)
+      setMasteredScarsCount(result.masteredCount)
+    }
   }, [])
 
   const handleToggleSfxMute = useCallback(() => {
@@ -576,13 +721,12 @@ export default function App() {
     setIsOnboardingOpen(false)
   }, [])
 
-  // Latest scars from Scene 1 to display when preparing Scene 2A / 2B / 3
-  const reinjectedScars = useMemo(() => {
-    const scene1Scars = storedScars.filter((s) => s.sceneId === 'scene_1_gleis_7')
-    return (scene1Scars.length > 0 ? scene1Scars : storedScars).slice(0, 2)
-  }, [storedScars])
+  // Unbiased recency-based scar reinjection across all scenes (including replayed Gleis 7)
+  const reinjectedScars = useMemo(
+    () => selectReinjectedScars(storedScars, activeSceneId, 2),
+    [storedScars, activeSceneId],
+  )
 
-  // Ambient suspicion level for background halo across screens
   const ambientSuspicion =
     screen === 'planque'
       ? activeSceneId === 'scene_2b_hotel'
@@ -661,6 +805,7 @@ export default function App() {
               setIsApiModalOpen(true)
             }}
             onRetryLastMessage={handleRetryLastMessage}
+            onReturnToPlanque={handleRewindToPlanque}
           />
         )}
 
@@ -668,7 +813,7 @@ export default function App() {
           <AutopsieScreen
             sceneConfig={activeScene}
             outcome={outcome}
-            defeatReason={defeatReason}
+            endReason={endReason}
             finalTurn={currentTurn}
             criticalScars={runScars.slice(0, 2)}
             totalStoredScars={storedScars.length}

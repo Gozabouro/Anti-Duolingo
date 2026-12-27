@@ -2,7 +2,7 @@
 
 ## 1. Vision & Objectif
 Application web mobile-first (format vertical 9:16, prête pour PWA sur Android Chrome) d'apprentissage des langues par simulation de survie sous pression.
-- Langue pilote : Allemand (niveau A1 / A2 évolutif).
+- Langue pilote : Allemand (niveau A0 / A1 débutant progressif).
 - Ambiance : Thriller léger / Néo-Noir urbain.
 - Philosophie SLA : Zéro QCM passif, zéro traduction mot à mot. Approche par lexical chunks tactiques, récupération active sous pression contrôlée (eustress), valve de décompression (Bullet-Time) et répétition espacée narrative (Cicatrices réinjectées).
 - Architecture 100 % client-side (zéro backend/serveur, déployable en statique), persistance via `localStorage`, clé API Gemini saisie par l'utilisateur dans les réglages locaux. Architecture modulaire pour brancher ElevenLabs en v2.
@@ -16,7 +16,7 @@ Application web mobile-first (format vertical 9:16, prête pour PWA sur Android 
 - LLM : API Gemini (`gemini-3.5-flash-lite` ou modèle rapide équivalent) via `fetch` direct côté client avec réponse JSON structurée obligatoire (`responseMimeType: "application/json"`). Clé API saisie dans une modale sur l'Écran 1 et sauvegardée dans `localStorage`.
 - Audio & Voix (pour l'Étape 3 uniquement, isolé dans `audioService.ts`) : `window.speechSynthesis` (`de-DE`), Web Speech API Push-to-Talk, Web Audio API (bruit de gare + filtre passe-bas Bullet-Time).
 
-## 4. Scénarios Pilotes (A1/A2)
+## 4. Scénarios Pilotes (A0/A1)
 ### Scène 1 : `23:42 — Gleis 7` (Berlin Hauptbahnhof)
 - Pitch : Tu dois récupérer une enveloppe dans une consigne bloquée et attraper le dernier train dans 90 secondes. Un agent de sécurité (Herr Weber) t'interpelle, pressé et suspicieux.
 - Victoire : Calmer sa méfiance et obtenir qu'il te laisse passer / t'aide avant `00:00`.
@@ -39,9 +39,9 @@ Application web mobile-first (format vertical 9:16, prête pour PWA sur Android 
 - Écran 4 (Autopsie du Légiste & Bifurcateur) : Zéro note scolaire. Affiche les 1-2 Cicatrices critiques + chunk natif d'upgrade (sauvegardé dans `localStorage`). Si échec : [ ↺ REMBOBINER ] ou [ ➔ ASSUMER LA GALÈRE (Scène 2B) ].
 
 ## 6. Contrat JSON Strict du Moteur LLM
-Le prompt système impose au PNJ (allemand A1/A2 strict, max 12 mots, tolérant aux fautes de frappe et d'accents en Mode Furtif) de répondre EXCLUSIVEMENT avec ce JSON :
+Le prompt système impose au PNJ (allemand A0/A1 strict, max 12 mots, tolérant aux fautes de frappe et d'accents en Mode Furtif) de répondre EXCLUSIVEMENT avec ce JSON :
 {
-  "dialogue_de": "Phrase courte en allemand A1/A2 (max 12 mots).",
+  "dialogue_de": "Phrase courte en allemand A0/A1 (max 12 mots).",
   "pivot_word": "Le mot-clé allemand le plus critique de dialogue_de.",
   "pivot_hint_fr": "Explication ultra-courte (3-5 mots) en français.",
   "safe_chunk_de": "Un chunk A1 pertinent du deck du joueur.",

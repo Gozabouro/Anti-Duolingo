@@ -6,12 +6,14 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { getTensionLevel, Z_INDEX } from '../constants/ui'
 import type { SceneVisuals } from '../data/scenarios'
 import { audioService } from '../services/audioService'
 import { sfxService } from '../services/sfxService'
-import type { LLMTurnResponse, PlayMode } from '../types/game'
+import type { LLMTurnResponse, MicState, PlayMode } from '../types/game'
 import { getSuspicionTier } from './AmbientHalo'
 import { BulletTimeOverlay } from './BulletTimeOverlay'
 
@@ -37,6 +39,7 @@ interface AreneScreenProps {
   onSwitchToStealth: () => void
   onOpenApiModal: () => void
   onRetryLastMessage: () => void
+  onReturnToPlanque: () => void
 }
 
 const COMPACT_WAVE_BARS = [0.35, 0.72, 0.5, 0.95, 0.65, 1.0, 0.78, 0.48, 0.88, 0.42]
@@ -54,18 +57,11 @@ function computeEphemeralOpacity(
   isClosingBeat: boolean,
 ): number {
   if (isNpcSpeaking || isClosingBeat) return 1
-  // Stay 100% visible for at least 5 full seconds AFTER the audio finishes
   const fullVisibilityMs = 5000
   const fadeDurationMs = 2600
   if (ageMs <= fullVisibilityMs) return 1
   if (ageMs >= fullVisibilityMs + fadeDurationMs) return 0
   return 1 - (ageMs - fullVisibilityMs) / fadeDurationMs
-}
-
-function getPortraitMood(suspicion: number): 'calm' | 'suspicious' | 'hostile' {
-  if (suspicion < 40) return 'calm'
-  if (suspicion < 75) return 'suspicious'
-  return 'hostile'
 }
 
 export function AreneScreen({
@@ -90,14 +86,14 @@ export function AreneScreen({
   onSwitchToStealth,
   onOpenApiModal,
   onRetryLastMessage,
+  onReturnToPlanque,
 }: AreneScreenProps) {
   const [inputText, setInputText] = useState('')
   const [isSpikeFlashing, setIsSpikeFlashing] = useState(false)
-  // Instant per-turn keyboard fallback toggle while in Vocal Mode (without leaving the run)
   const [quickKeyboardOverride, setQuickKeyboardOverride] = useState(false)
 
-  // Tap-to-Talk state (Mode Vocal, Android-hardened)
-  const [isPlayerSpeaking, setIsPlayerSpeaking] = useState(false)
+  // Strict Tap-to-Talk Mic FSM state (idle | starting | listening | stopping)
+  const [micState, setMicState] = useState<MicState>('idle')
   const [liveTranscript, setLiveTranscript] = useState('')
   const [vocalFeedback, setVocalFeedback] = useState<string | null>(null)
   const [vocalFallbackRequired, setVocalFallbackRequired] = useState(false)
@@ -106,7 +102,9 @@ export function AreneScreen({
   const vocalTimerRef = useRef<number | null>(null)
 
   const tier = getSuspicionTier(suspicion)
-  const portraitMood = getPortraitMood(suspicion)
+  const portraitMood = getTensionLevel(suspicion)
+  const isMicActive = micState !== 'idle'
+  const isMicCapturing = micState === 'starting' || micState === 'listening'
   const isChronoPaused = isLoading || apiError !== null
   const isBulletTimeLocked = bulletTimeCharges <= 0 && !isBulletTimeActive
   const isBulletTimeDisabled = isBulletTimeLocked || isChronoPaused || isClosingBeat
@@ -139,7 +137,7 @@ export function AreneScreen({
   // Cleanup Tap-to-Talk on closing beat or unmount
   useEffect(() => {
     if (isClosingBeat) {
-      setIsPlayerSpeaking(false)
+      setMicState('idle')
       setLiveTranscript('')
       audioService.cancelPushToTalk()
     }
@@ -154,21 +152,28 @@ export function AreneScreen({
     }
   }, [])
 
-  // Release Bullet-Time reliably anywhere on pointerup / pointercancel / blur
+  // Release Bullet-Time reliably on pointerup, pointercancel, blur, or tab visibilitychange
   useEffect(() => {
     if (!isBulletTimeActive) return
 
     const handleGlobalRelease = () => {
       onEndBulletTime()
     }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        onEndBulletTime()
+      }
+    }
 
     window.addEventListener('pointerup', handleGlobalRelease)
     window.addEventListener('pointercancel', handleGlobalRelease)
     window.addEventListener('blur', handleGlobalRelease)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       window.removeEventListener('pointerup', handleGlobalRelease)
       window.removeEventListener('pointercancel', handleGlobalRelease)
       window.removeEventListener('blur', handleGlobalRelease)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [isBulletTimeActive, onEndBulletTime])
 
@@ -180,24 +185,51 @@ export function AreneScreen({
     onSendMessage(trimmed)
   }
 
-  const handleBulletTimePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    e.preventDefault()
+  const startBulletTimeSafely = () => {
     if (isBulletTimeDisabled) return
-    // Ensure Bullet-Time never leaves an active mic session stuck
-    if (isPlayerSpeaking) {
+    if (isMicActive) {
       audioService.cancelPushToTalk()
-      setIsPlayerSpeaking(false)
+      setMicState('idle')
       setLiveTranscript('')
     }
     onStartBulletTime()
   }
 
-  // Tap-to-Talk: 1st tap aborts any old Android STT & starts a brand-new instance, 2nd tap stops & sends
+  const handleBulletTimePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    if (isBulletTimeDisabled) return
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore synthetic pointer events without capture
+    }
+    startBulletTimeSafely()
+  }
+
+  const handleBulletTimeKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== ' ' && e.key !== 'Enter') return
+    if (e.repeat) return
+    e.preventDefault()
+    startBulletTimeSafely()
+  }
+
+  const handleBulletTimeKeyUp = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== ' ' && e.key !== 'Enter') return
+    e.preventDefault()
+    if (isBulletTimeActive) {
+      onEndBulletTime()
+    }
+  }
+
+  // Strict Tap-to-Talk: ignores taps while stopping; 1st tap starts, 2nd tap stops & sends
   const handleVocalToggle = () => {
     if (isLoading || isClosingBeat) return
 
-    if (isPlayerSpeaking) {
-      setIsPlayerSpeaking(false)
+    if (micState === 'stopping') {
+      return
+    }
+
+    if (micState === 'starting' || micState === 'listening') {
       audioService.stopPushToTalk()
       return
     }
@@ -213,14 +245,13 @@ export function AreneScreen({
     }
 
     const started = audioService.startPushToTalk({
-      onListeningChange: (listening) => {
-        setIsPlayerSpeaking(listening)
+      onStateChange: (nextState) => {
+        setMicState(nextState)
       },
       onTranscriptUpdate: (transcript) => {
         setLiveTranscript(transcript)
       },
       onFinalResult: (transcript) => {
-        setIsPlayerSpeaking(false)
         setLiveTranscript('')
         const clean = transcript.trim()
         if (clean) {
@@ -230,7 +261,6 @@ export function AreneScreen({
         }
       },
       onError: (message) => {
-        setIsPlayerSpeaking(false)
         setLiveTranscript('')
         setVocalFallbackRequired(true)
         setVocalFeedback(message)
@@ -238,14 +268,14 @@ export function AreneScreen({
     })
 
     if (!started) {
-      setIsPlayerSpeaking(false)
+      setMicState(audioService.getMicState())
     }
   }
 
   const handleToggleQuickKeyboard = () => {
     if (!quickKeyboardOverride) {
       audioService.cancelPushToTalk()
-      setIsPlayerSpeaking(false)
+      setMicState('idle')
       setLiveTranscript('')
       setVocalFeedback(null)
       setVocalFallbackRequired(false)
@@ -260,7 +290,7 @@ export function AreneScreen({
 
   const handleFallbackToStealth = () => {
     audioService.cancelPushToTalk()
-    setIsPlayerSpeaking(false)
+    setMicState('idle')
     setLiveTranscript('')
     setVocalFallbackRequired(false)
     setVocalFeedback(null)
@@ -277,10 +307,10 @@ export function AreneScreen({
   const suspicionBarColor =
     tier === 'cold' ? 'bg-sky-400' : tier === 'amber' ? 'bg-amber-400' : 'bg-red-500'
 
-  const isWaveActive = isPlayerSpeaking || isNpcSpeaking
+  const isWaveActive = isMicCapturing || isNpcSpeaking
   const waveColor = isBulletTimeActive
     ? 'bg-cyan-300/50'
-    : isPlayerSpeaking
+    : isMicCapturing
       ? 'bg-emerald-400/95'
       : tier === 'cold'
         ? 'bg-sky-300/90'
@@ -303,21 +333,28 @@ export function AreneScreen({
         ? 'bg-amber-400/15 text-amber-200 border-amber-400/35'
         : 'bg-red-500/20 text-red-200 border-red-500/40'
 
+  const vocalButtonLabel =
+    micState === 'starting'
+      ? 'DÉMARRAGE MICRO...'
+      : micState === 'listening'
+        ? 'APPUYER POUR ENVOYER'
+        : micState === 'stopping'
+          ? 'ENVOI EN COURS...'
+          : 'APPUYER POUR PARLER'
+
   return (
     <main className="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden bg-zinc-950">
       <h1 className="sr-only">L’Arène — {npcName}</h1>
 
       {/* ====================================================================
-          FULL-BLEED HERO NPC PORTRAIT (Top ~58%, dissolving smoothly to dark)
+          FULL-BLEED HERO NPC PORTRAIT (Mounted persistently — never remounted on spike)
          ==================================================================== */}
       <div
         id="arena-npc-portrait"
-        key={isSpikeFlashing ? `spike-${suspicionSpikeKey}` : 'steady'}
         className={`pointer-events-none absolute inset-x-0 top-0 h-[58%] overflow-hidden ${
           isSpikeFlashing ? 'animate-portrait-shake' : ''
         }`}
       >
-        {/* Subtle scene backdrop layer underneath */}
         <img
           src={sceneVisuals.backgroundUrl}
           alt=""
@@ -325,7 +362,6 @@ export function AreneScreen({
           className="absolute inset-0 h-full w-full object-cover object-center opacity-30"
         />
 
-        {/* Hero NPC Portrait with Ken Burns breathing & Bullet-Time cryo freeze */}
         <div
           className={`animate-portrait-breathe relative h-full w-full transition-[filter] duration-300 ${
             isBulletTimeActive ? 'portrait-frozen grayscale contrast-110 brightness-90' : ''
@@ -335,21 +371,24 @@ export function AreneScreen({
             <>
               <img
                 src={sceneVisuals.portraits.calm}
-                alt={`${npcName} calme`}
+                alt={portraitMood === 'calm' ? `${npcName} calme` : ''}
+                aria-hidden={portraitMood !== 'calm'}
                 className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
                   portraitMood === 'calm' ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <img
                 src={sceneVisuals.portraits.suspicious}
-                alt={`${npcName} méfiant`}
+                alt={portraitMood === 'suspicious' ? `${npcName} méfiant` : ''}
+                aria-hidden={portraitMood !== 'suspicious'}
                 className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
                   portraitMood === 'suspicious' ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <img
                 src={sceneVisuals.portraits.hostile}
-                alt={`${npcName} hostile`}
+                alt={portraitMood === 'hostile' ? `${npcName} hostile` : ''}
+                aria-hidden={portraitMood !== 'hostile'}
                 className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700 ease-in-out ${
                   portraitMood === 'hostile' ? 'opacity-100' : 'opacity-0'
                 }`}
@@ -362,7 +401,6 @@ export function AreneScreen({
                 alt={npcName}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
-              {/* Progressive amber -> crimson tension wash for single-portrait NPCs */}
               <div
                 aria-hidden="true"
                 className={`absolute inset-0 transition-colors duration-700 ${
@@ -377,19 +415,16 @@ export function AreneScreen({
           )}
         </div>
 
-        {/* Top scrim so Chrono & Suspicion bar stay razor-sharp */}
         <div
           aria-hidden="true"
           className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-zinc-950/80 via-zinc-950/35 to-transparent"
         />
 
-        {/* Smooth bottom dissolve into zinc-950 UI */}
         <div
           aria-hidden="true"
           className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-zinc-950 via-zinc-950/70 to-transparent"
         />
 
-        {/* Speaking subtle luminous top rim glow */}
         <div
           aria-hidden="true"
           className={`absolute inset-0 transition-opacity duration-300 ${
@@ -405,7 +440,6 @@ export function AreneScreen({
           }}
         />
 
-        {/* Bullet-Time Cold Cyan Veil */}
         <div
           aria-hidden="true"
           className={`absolute inset-0 bg-cyan-400/20 transition-opacity duration-200 ${
@@ -413,7 +447,6 @@ export function AreneScreen({
           }`}
         />
 
-        {/* Suspicion Spike Red Flash */}
         <div
           aria-hidden="true"
           className={`absolute inset-0 bg-red-500/30 transition-opacity duration-200 ${
@@ -425,7 +458,7 @@ export function AreneScreen({
       {/* ====================================================================
           TOP HUD: Chrono + Non-Numeric Suspicion Bar (Règle Zéro Cockpit)
          ==================================================================== */}
-      <header className="relative z-20 space-y-2 px-5 pt-4">
+      <header className={`relative ${Z_INDEX.hud} space-y-2 px-5 pt-4`}>
         <div className="flex items-center justify-center">
           <time
             id="arena-chrono"
@@ -462,10 +495,11 @@ export function AreneScreen({
       {/* ====================================================================
           BOTTOM STACK: Neo-Noir Dialogue Box + Thumb-Zone Controls
          ==================================================================== */}
-      <div className="mt-auto flex flex-col gap-2.5 px-4 pb-4">
-        {/* Recovery / Fallback Banners (only when needed) */}
+      <div className="mt-auto flex min-h-0 flex-col gap-2.5 px-4 pb-4">
         {vocalFallbackRequired && vocalFeedback && (
-          <div className="relative z-20 rounded-xl border border-amber-400/30 bg-zinc-950/95 p-3 backdrop-blur-md">
+          <div
+            className={`relative ${Z_INDEX.hud} rounded-xl border border-amber-400/30 bg-zinc-950/95 p-3 backdrop-blur-md`}
+          >
             <p className="text-xs leading-relaxed text-amber-200">{vocalFeedback}</p>
             <button
               id="btn-fallback-stealth"
@@ -479,7 +513,9 @@ export function AreneScreen({
         )}
 
         {apiError && (
-          <div className="relative z-20 rounded-xl border border-rose-500/35 bg-zinc-950/95 p-3 backdrop-blur-md">
+          <div
+            className={`relative ${Z_INDEX.hud} rounded-xl border border-rose-500/35 bg-zinc-950/95 p-3 backdrop-blur-md`}
+          >
             <p className="text-xs leading-relaxed text-rose-200">{apiError.message}</p>
             <div className="mt-2 flex gap-2">
               {apiError.isAuthError && (
@@ -496,20 +532,27 @@ export function AreneScreen({
                 id="btn-arena-retry"
                 type="button"
                 onClick={onRetryLastMessage}
-                className="flex-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-xs font-medium text-slate-100"
+                className="flex-1 rounded-lg border border-white/15 bg-white/[0.08] py-1.5 text-xs font-medium text-slate-100"
               >
                 Réessayer
+              </button>
+              <button
+                id="btn-arena-return-planque"
+                type="button"
+                onClick={onReturnToPlanque}
+                className="flex-1 rounded-lg border border-white/10 bg-white/[0.03] py-1.5 text-xs font-medium text-slate-300"
+              >
+                Retour Planque
               </button>
             </div>
           </div>
         )}
 
-        {/* NEO-NOIR DIALOGUE BOX */}
+        {/* NEO-NOIR DIALOGUE BOX (scrollable on compact/keyboard-resized viewports) */}
         <section
           aria-live="polite"
-          className={`relative z-20 rounded-2xl border bg-zinc-950/90 px-4 py-3 backdrop-blur-md transition-all duration-300 ${dialogueBorderClass}`}
+          className={`noir-scroll relative ${Z_INDEX.hud} max-h-[28dvh] overflow-y-auto rounded-2xl border bg-zinc-950/90 px-4 py-3 backdrop-blur-md transition-all duration-300 ${dialogueBorderClass}`}
         >
-          {/* Top Row: NPC Name Badge + Compact Inline Soundwave + Discreet Replay */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <span
@@ -518,12 +561,11 @@ export function AreneScreen({
                 {npcName}
               </span>
 
-              {/* Compact Inline Animated Soundwave */}
               <div aria-hidden="true" className="flex h-4 items-center gap-[3px]">
                 {COMPACT_WAVE_BARS.map((weight, index) => {
                   const amplitudeScale = isBulletTimeActive
                     ? 0.35
-                    : isPlayerSpeaking
+                    : isMicCapturing
                       ? 1.0
                       : isNpcSpeaking
                         ? 0.92
@@ -534,7 +576,7 @@ export function AreneScreen({
                   const barHeight = Math.round(4 + weight * 12 * amplitudeScale)
                   const speedSeconds = isBulletTimeActive
                     ? 3.8
-                    : isPlayerSpeaking
+                    : isMicCapturing
                       ? 0.5
                       : isNpcSpeaking
                         ? 0.68
@@ -565,9 +607,10 @@ export function AreneScreen({
               <button
                 id="btn-replay-dialogue"
                 type="button"
+                disabled={isMicActive}
                 onClick={onReplayDialogue}
                 aria-label={`Réécouter la réplique de ${npcName}`}
-                className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-95"
+                className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Volume2
                   className={`h-3 w-3 ${isNpcSpeaking ? 'animate-pulse text-sky-300' : 'text-slate-400'}`}
@@ -577,7 +620,6 @@ export function AreneScreen({
             )}
           </div>
 
-          {/* NPC Dialogue Line */}
           <div className="mt-2.5 min-h-[44px]">
             {isLoading ? (
               <p className="font-mono text-xs tracking-widest text-slate-400">...</p>
@@ -598,19 +640,22 @@ export function AreneScreen({
             )}
           </div>
 
-          {/* Live Voice Capture / Transient Feedback inside Dialogue Box */}
-          {playMode === 'vocal' && !quickKeyboardOverride && isPlayerSpeaking && (
+          {playMode === 'vocal' && !quickKeyboardOverride && isMicActive && (
             <p
               id="arena-live-transcript"
               className="mt-2 border-t border-white/[0.07] pt-2 text-xs leading-snug font-medium text-emerald-300"
             >
-              {liveTranscript ? `« ${liveTranscript} »` : 'Écoute en allemand (de-DE)...'}
+              {liveTranscript
+                ? `« ${liveTranscript} »`
+                : micState === 'stopping'
+                  ? 'Finalisation de la transcription...'
+                  : 'Écoute en allemand (de-DE)...'}
             </p>
           )}
 
           {playMode === 'vocal' &&
             !quickKeyboardOverride &&
-            !isPlayerSpeaking &&
+            !isMicActive &&
             vocalFeedback &&
             !vocalFallbackRequired && (
               <p className="mt-2 border-t border-white/[0.07] pt-2 font-mono text-[11px] text-amber-300/90">
@@ -621,7 +666,6 @@ export function AreneScreen({
 
         {/* THUMB-ZONE CONTROLS */}
         <footer className="space-y-2">
-          {/* Control 1: Rapid Keyboard Input OR Tap-to-Talk + Discreet Keyboard Toggle */}
           {showKeyboardInput ? (
             <div className="flex items-center gap-2">
               <form onSubmit={handleSubmit} className="relative flex flex-1 items-center">
@@ -654,7 +698,6 @@ export function AreneScreen({
                 </button>
               </form>
 
-              {/* Quick return to Mic if player used temporary keyboard override in Vocal mode */}
               {playMode === 'vocal' && quickKeyboardOverride && (
                 <button
                   id="btn-return-to-vocal"
@@ -674,23 +717,22 @@ export function AreneScreen({
                 id="btn-vocal-talk"
                 type="button"
                 onClick={handleVocalToggle}
-                disabled={isLoading || isClosingBeat}
-                aria-pressed={isPlayerSpeaking}
+                disabled={isLoading || isClosingBeat || micState === 'stopping'}
+                aria-pressed={isMicCapturing}
                 className={`flex flex-1 items-center justify-center gap-2 rounded-xl border py-3.5 text-sm font-semibold tracking-wide transition-all active:scale-[0.99] disabled:opacity-50 ${
-                  isPlayerSpeaking
+                  isMicCapturing
                     ? 'border-emerald-400/55 bg-emerald-950/75 text-emerald-100 shadow-inner'
                     : 'border-white/12 bg-zinc-900/90 text-slate-100 hover:bg-zinc-800/90'
                 }`}
               >
-                {isPlayerSpeaking ? (
+                {isMicCapturing ? (
                   <Square className="h-3.5 w-3.5 fill-emerald-300 text-emerald-300" />
                 ) : (
                   <Mic className="h-4 w-4 text-sky-300" />
                 )}
-                <span>{isPlayerSpeaking ? 'APPUYER POUR ENVOYER' : 'APPUYER POUR PARLER'}</span>
+                <span>{vocalButtonLabel}</span>
               </button>
 
-              {/* Discreet instant keyboard switch for Android mic fallback on a turn */}
               <button
                 id="btn-quick-keyboard"
                 type="button"
@@ -705,16 +747,22 @@ export function AreneScreen({
             </div>
           )}
 
-          {/* Control 2: BULLET-TIME (z-[60] so player's thumb holds cleanly over z-50 opaque overlay) */}
+          {/* Control 2: BULLET-TIME (pointer capture + pointercancel + lostpointercapture + Space/Enter) */}
           <button
             id="btn-bullet-time"
             type="button"
             disabled={isBulletTimeDisabled}
             onPointerDown={handleBulletTimePointerDown}
+            onPointerUp={onEndBulletTime}
+            onPointerCancel={onEndBulletTime}
+            onLostPointerCapture={onEndBulletTime}
+            onKeyDown={handleBulletTimeKeyDown}
+            onKeyUp={handleBulletTimeKeyUp}
+            onBlur={onEndBulletTime}
             onContextMenu={(e) => e.preventDefault()}
             aria-pressed={isBulletTimeActive}
             aria-disabled={isBulletTimeDisabled}
-            className={`no-touch-callout relative z-[60] flex w-full items-center justify-between rounded-xl border px-4 py-3.5 transition-all duration-150 ${
+            className={`no-touch-callout relative ${Z_INDEX.bulletTimeTrigger} flex w-full items-center justify-between rounded-xl border px-4 py-3.5 transition-all duration-150 ${
               isBulletTimeActive
                 ? 'border-cyan-400/55 bg-cyan-950/85 text-cyan-100 shadow-inner'
                 : isBulletTimeLocked
@@ -729,7 +777,6 @@ export function AreneScreen({
               <span>Bullet-Time</span>
             </span>
 
-            {/* 3 Sang-froid visual pips (no numeric score) */}
             <span className="flex items-center gap-1.5" aria-hidden="true">
               {[0, 1, 2].map((pipIdx) => {
                 const isFilled = pipIdx < bulletTimeCharges
@@ -751,7 +798,6 @@ export function AreneScreen({
         </footer>
       </div>
 
-      {/* SCREEN 3: 100% Opaque Full-Screen Bullet-Time Overlay (z-50) */}
       <BulletTimeOverlay isOpen={isBulletTimeActive} npcName={npcName} turnData={currentTurn} />
     </main>
   )

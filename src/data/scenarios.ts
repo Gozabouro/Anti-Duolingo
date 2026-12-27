@@ -80,10 +80,10 @@ export const SCENE_2A_MUNITIONS: MunitionChunk[] = [
     meaningFr: 'Un instant, mon téléphone !',
   },
   {
-    id: 'ice-ticket',
-    tacticalTagFr: 'Montrer son billet',
-    chunkDe: 'Hier ist mein Ticket.',
-    meaningFr: 'Voici mon billet.',
+    id: 'ice-pass',
+    tacticalTagFr: 'Montrer son identité',
+    chunkDe: 'Hier ist mein Pass.',
+    meaningFr: 'Voici mon passeport.',
   },
   {
     id: 'ice-battery',

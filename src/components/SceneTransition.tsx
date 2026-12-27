@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Z_INDEX } from '../constants/ui'
 import type { SceneConfig } from '../data/scenarios'
 
 interface SceneTransitionProps {
@@ -63,7 +64,7 @@ export function SceneTransition({ scene, onComplete }: SceneTransitionProps) {
       role="status"
       aria-live="polite"
       onClick={onComplete}
-      className={`noir-grain absolute inset-0 z-50 flex cursor-pointer flex-col items-center justify-center bg-zinc-950 px-8 text-center transition-opacity duration-300 ease-out select-none ${opacityClass}`}
+      className={`noir-grain absolute inset-0 ${Z_INDEX.sceneTransition} flex cursor-pointer flex-col items-center justify-center bg-zinc-950 px-8 text-center transition-opacity duration-300 ease-out select-none ${opacityClass}`}
     >
       <div className="pointer-events-none absolute inset-0" style={{ background: glowStyle }} />
 

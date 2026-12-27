@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { Z_INDEX } from '../constants/ui'
 import { sfxService } from '../services/sfxService'
 import type { LLMTurnResponse } from '../types/game'
 
@@ -59,9 +60,9 @@ export function BulletTimeOverlay({ isOpen, npcName, turnData }: BulletTimeOverl
       id="overlay-bullet-time"
       role="region"
       aria-label="Bullet-Time Sang-froid actif"
-      className="pointer-events-none absolute inset-0 z-50 flex flex-col justify-center bg-zinc-950/95 px-4 pt-16 pb-[88px] backdrop-blur-xl"
+      className={`pointer-events-none absolute inset-0 ${Z_INDEX.bulletTimeOverlay} flex flex-col justify-center bg-zinc-950/95 px-4 pt-16 pb-[88px] backdrop-blur-xl`}
     >
-      <div className="flex max-h-full flex-col justify-between gap-3.5 overflow-hidden rounded-2xl border border-cyan-400/25 bg-zinc-950/95 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)]">
+      <div className="noir-scroll pointer-events-auto flex max-h-full flex-col justify-between gap-3.5 overflow-y-auto rounded-2xl border border-cyan-400/25 bg-zinc-950/95 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)]">
         {/* Status Bar: Time Dilation 10% */}
         <div className="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
           <span className="font-mono text-[10.5px] font-semibold tracking-[0.2em] text-cyan-300 uppercase">

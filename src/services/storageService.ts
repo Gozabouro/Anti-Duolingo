@@ -1,4 +1,4 @@
-import type { Act1Branch, PlayMode, StoredScar } from '../types/game'
+import type { Act1BranchResult, PlayMode, SceneId, StoredScar } from '../types/game'
 
 const STORAGE_KEYS = {
   apiKey: 'gleis7_gemini_api_key',
@@ -11,6 +11,36 @@ const STORAGE_KEYS = {
   onboardingSeen: 'onboarding_seen',
 } as const
 
+const VALID_SCENE_IDS = new Set<SceneId>([
+  'scene_1_gleis_7',
+  'scene_2a_ice',
+  'scene_2b_hotel',
+  'scene_3_cafe',
+])
+
+// In-memory fallbacks when localStorage is unavailable or throws (e.g. private browsing / quota)
+let memorySfxMuted: boolean | null = null
+let memoryOnboardingSeen: boolean | null = null
+let memoryAct1BranchResult: Act1BranchResult | null | undefined = undefined
+
+function isValidStoredScar(item: unknown): item is StoredScar {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) return false
+  const record = item as Record<string, unknown>
+  return (
+    typeof record.id === 'string' &&
+    record.id.trim().length > 0 &&
+    typeof record.sceneId === 'string' &&
+    VALID_SCENE_IDS.has(record.sceneId as SceneId) &&
+    typeof record.createdAt === 'number' &&
+    Number.isFinite(record.createdAt) &&
+    record.createdAt > 0 &&
+    typeof record.player_attempt === 'string' &&
+    typeof record.native_upgrade_de === 'string' &&
+    record.native_upgrade_de.trim().length > 0 &&
+    typeof record.context_fr === 'string'
+  )
+}
+
 export function getStoredApiKey(): string {
   try {
     return localStorage.getItem(STORAGE_KEYS.apiKey)?.trim() ?? ''
@@ -19,16 +49,17 @@ export function getStoredApiKey(): string {
   }
 }
 
-export function setStoredApiKey(key: string): void {
+export function setStoredApiKey(key: string): boolean {
   try {
     const trimmed = key.trim()
     if (!trimmed) {
       localStorage.removeItem(STORAGE_KEYS.apiKey)
-      return
+      return true
     }
     localStorage.setItem(STORAGE_KEYS.apiKey, trimmed)
+    return true
   } catch {
-    // Ignore storage quota or private mode failures
+    return false
   }
 }
 
@@ -40,16 +71,17 @@ export function getStoredElevenLabsKey(): string {
   }
 }
 
-export function setStoredElevenLabsKey(key: string): void {
+export function setStoredElevenLabsKey(key: string): boolean {
   try {
     const trimmed = key.trim()
     if (!trimmed) {
       localStorage.removeItem(STORAGE_KEYS.elevenLabsApiKey)
-      return
+      return true
     }
     localStorage.setItem(STORAGE_KEYS.elevenLabsApiKey, trimmed)
+    return true
   } catch {
-    // Ignore storage quota or private mode failures
+    return false
   }
 }
 
@@ -62,11 +94,12 @@ export function getStoredPlayMode(): PlayMode {
   }
 }
 
-export function setStoredPlayMode(mode: PlayMode): void {
+export function setStoredPlayMode(mode: PlayMode): boolean {
   try {
     localStorage.setItem(STORAGE_KEYS.playMode, mode)
+    return true
   } catch {
-    // Ignore storage failures
+    return false
   }
 }
 
@@ -76,38 +109,40 @@ export function getStoredScars(): StoredScar[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (item): item is StoredScar =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as StoredScar).native_upgrade_de === 'string' &&
-        typeof (item as StoredScar).player_attempt === 'string',
-    )
+    return parsed.filter(isValidStoredScar)
   } catch {
     return []
   }
 }
 
-export function saveRunScars(newScars: StoredScar[]): StoredScar[] {
-  if (newScars.length === 0) return getStoredScars()
+export function saveRunScars(
+  newScars: StoredScar[],
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[] } {
+  const existing = currentFallback ?? getStoredScars()
+  const validIncoming = newScars.filter(isValidStoredScar)
+  if (validIncoming.length === 0) {
+    return { ok: true, scars: existing }
+  }
+
+  const merged = [...validIncoming, ...existing]
+  const seenUpgrades = new Set<string>()
+  const deduplicated: StoredScar[] = []
+
+  for (const scar of merged) {
+    const key = scar.native_upgrade_de.trim().toLowerCase()
+    if (!key || seenUpgrades.has(key)) continue
+    seenUpgrades.add(key)
+    deduplicated.push(scar)
+    if (deduplicated.length >= 12) break
+  }
+
   try {
-    const existing = getStoredScars()
-    const merged = [...newScars, ...existing]
-    const seenUpgrades = new Set<string>()
-    const deduplicated: StoredScar[] = []
-
-    for (const scar of merged) {
-      const key = scar.native_upgrade_de.trim().toLowerCase()
-      if (!key || seenUpgrades.has(key)) continue
-      seenUpgrades.add(key)
-      deduplicated.push(scar)
-      if (deduplicated.length >= 12) break
-    }
-
     localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(deduplicated))
-    return deduplicated
+    return { ok: true, scars: deduplicated }
   } catch {
-    return newScars
+    // Preserve previous state on write failure so React UI never desynchronizes
+    return { ok: false, scars: existing }
   }
 }
 
@@ -121,67 +156,122 @@ export function getMasteredScarsCount(): number {
   }
 }
 
-export function removeStoredScar(scarId: string): StoredScar[] {
+export function removeStoredScarsByIds(
+  scarIds: string[],
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
+  const existing = currentFallback ?? getStoredScars()
+  const prevMastered = getMasteredScarsCount()
+  if (scarIds.length === 0) {
+    return { ok: true, scars: existing, masteredCount: prevMastered }
+  }
+
+  const idSet = new Set(scarIds)
+  const filtered = existing.filter((scar) => !idSet.has(scar.id))
+  const removedCount = existing.length - filtered.length
+  if (removedCount === 0) {
+    return { ok: true, scars: existing, masteredCount: prevMastered }
+  }
+
+  const nextMastered = prevMastered + removedCount
   try {
-    const existing = getStoredScars()
-    const filtered = existing.filter((scar) => scar.id !== scarId)
     localStorage.setItem(STORAGE_KEYS.scars, JSON.stringify(filtered))
-    if (filtered.length < existing.length) {
-      const nextMastered = getMasteredScarsCount() + (existing.length - filtered.length)
-      localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
-    }
-    return filtered
+    localStorage.setItem(STORAGE_KEYS.masteredScarsCount, String(nextMastered))
+    return { ok: true, scars: filtered, masteredCount: nextMastered }
   } catch {
-    return []
+    // Preserve previous state on storage write failure
+    return { ok: false, scars: existing, masteredCount: prevMastered }
   }
 }
 
-export function getStoredAct1Branch(): Act1Branch | null {
+export function removeStoredScar(
+  scarId: string,
+  currentFallback?: StoredScar[],
+): { ok: boolean; scars: StoredScar[]; masteredCount: number } {
+  return removeStoredScarsByIds([scarId], currentFallback)
+}
+
+export function getStoredAct1BranchResult(): Act1BranchResult | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.lastAct1Branch)
-    if (raw === 'scene_2a_ice' || raw === 'scene_2b_hotel') return raw
+    if (!raw) {
+      return memoryAct1BranchResult ?? null
+    }
+    // Backward compatibility with legacy plain string values ('scene_2a_ice' | 'scene_2b_hotel')
+    if (raw === 'scene_2a_ice' || raw === 'scene_2b_hotel') {
+      return { sceneId: raw, outcome: 'victory' }
+    }
+    const parsed = JSON.parse(raw) as unknown
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    if (
+      (record.sceneId === 'scene_2a_ice' || record.sceneId === 'scene_2b_hotel') &&
+      (record.outcome === 'victory' || record.outcome === 'defeat')
+    ) {
+      return { sceneId: record.sceneId, outcome: record.outcome }
+    }
     return null
   } catch {
-    return null
+    return memoryAct1BranchResult ?? null
   }
 }
 
-export function setStoredAct1Branch(branch: Act1Branch): void {
+/**
+ * Persist or explicitly clear (`null`) the Act 1 branch result.
+ * Passing `null` removes the key from localStorage so full Act 1 restarts reset cleanly.
+ */
+export function setStoredAct1BranchResult(result: Act1BranchResult | null): boolean {
+  memoryAct1BranchResult = result
   try {
-    localStorage.setItem(STORAGE_KEYS.lastAct1Branch, branch)
+    if (result === null) {
+      localStorage.removeItem(STORAGE_KEYS.lastAct1Branch)
+      return true
+    }
+    localStorage.setItem(STORAGE_KEYS.lastAct1Branch, JSON.stringify(result))
+    return true
   } catch {
-    // Ignore storage failures
+    return false
   }
 }
 
 export function getStoredSfxMuted(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEYS.sfxMuted) === 'true'
+    const raw = localStorage.getItem(STORAGE_KEYS.sfxMuted)
+    if (raw === 'true') return true
+    if (raw === 'false') return false
+    return memorySfxMuted ?? false
   } catch {
-    return false
+    return memorySfxMuted ?? false
   }
 }
 
-export function setStoredSfxMuted(muted: boolean): void {
+export function setStoredSfxMuted(muted: boolean): boolean {
+  memorySfxMuted = muted
   try {
     localStorage.setItem(STORAGE_KEYS.sfxMuted, muted ? 'true' : 'false')
+    return true
   } catch {
-    // Ignore storage failures
+    return false
   }
 }
 
 export function getOnboardingSeen(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEYS.onboardingSeen) === 'true'
+    const raw = localStorage.getItem(STORAGE_KEYS.onboardingSeen)
+    if (raw === 'true') return true
+    if (raw === 'false') return false
+    return memoryOnboardingSeen ?? false
   } catch {
-    return false
+    return memoryOnboardingSeen ?? false
   }
 }
 
-export function setOnboardingSeen(seen: boolean): void {
+export function setOnboardingSeen(seen: boolean): boolean {
+  memoryOnboardingSeen = seen
   try {
     localStorage.setItem(STORAGE_KEYS.onboardingSeen, seen ? 'true' : 'false')
+    return true
   } catch {
-    // Ignore storage failures
+    return false
   }
 }

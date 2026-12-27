@@ -1,11 +1,14 @@
+import { getTensionLevel } from '../constants/ui'
+
 interface AmbientHaloProps {
   suspicion: number
   isBulletTime?: boolean
 }
 
 export function getSuspicionTier(suspicion: number): 'cold' | 'amber' | 'alert' {
-  if (suspicion <= 40) return 'cold'
-  if (suspicion <= 75) return 'amber'
+  const level = getTensionLevel(suspicion)
+  if (level === 'calm') return 'cold'
+  if (level === 'suspicious') return 'amber'
   return 'alert'
 }
 

@@ -1,17 +1,17 @@
 /**
  * Isolated Audio & Voice Service for 23:42 — GLEIS 7.
  *
- * Architecture:
- * - Station Ambience: procedural Web Audio API night train station hum + BiquadFilterNode low-pass for Bullet-Time.
- * - TTS: modular TTSProvider interface:
- *   1. ElevenLabsTTSProvider (`eleven_flash_v2_5`) with male (Herr Weber) & female (Frau Vogel) presets
- *      and silent automatic fallback to BrowserSpeechTTSProvider on missing key, quota, or network errors.
- *   2. BrowserSpeechTTSProvider (`window.speechSynthesis` de-DE) prioritizing German male voices
- *      (Stefan, Hans, Martin, Conrad, de-de-x-deb, Male) with pitch 0.80 for Herr Weber.
- * - STT Tap-to-Talk: Web Speech API (SpeechRecognition / webkitSpeechRecognition) in de-DE,
- *   hardened for Android Chrome (never loses transcript, never sticks green, 250ms post-mic audio focus guard).
+ * Audit-hardened architecture:
+ * - Strict Mic FSM (`idle | starting | listening | stopping`): rejects re-entry until `idle`,
+ *   keeps SFX & station ambience muted until actual `onend` (or safety watchdog), wraps ctor & start().
+ * - ElevenLabs Flash v2.5 with autonomous fetch + play-start timeouts; only locks out browser TTS
+ *   once `audio.play()` actually starts (Chrome autoplay rejection triggers immediate fallback).
+ * - Guaranteed `onEnd` lifecycle reset on completed, cancelled, or failed playback.
+ * - Strict TTS block inside `audioService` whenever mic is not `idle`.
+ * - Single centralized `stopAllMedia()` cleanup across ambience, TTS, SFX, mic, and timers.
  */
 
+import type { MicState } from '../types/game'
 import { sfxService } from './sfxService'
 
 export type VoicePersona = 'male' | 'male_conductor' | 'male_barista' | 'female'
@@ -21,15 +21,12 @@ export interface SpeakOptions {
   rate?: number
   pitch?: number
   voicePersona?: VoicePersona
-  /** When true, invoke speechSynthesis synchronously inside the caller's click gesture (unlocks Android autoplay). */
+  /** When true, invoke TTS synchronously inside the caller's click gesture. */
   immediate?: boolean
   onStart?: () => void
   onEnd?: () => void
 }
 
-/**
- * Modular TTS interface designed for drop-in providers (Browser Speech / ElevenLabs).
- */
 export interface TTSProvider {
   readonly name: string
   isSupported(): boolean
@@ -38,39 +35,40 @@ export interface TTSProvider {
 }
 
 export interface PushToTalkCallbacks {
+  onStateChange?: (state: MicState) => void
   onListeningChange?: (isListening: boolean) => void
   onTranscriptUpdate?: (transcript: string) => void
   onFinalResult?: (transcript: string) => void
   onError?: (message: string) => void
 }
 
-interface SpeechRecognitionAlternativeLike {
+export interface SpeechRecognitionAlternativeLike {
   transcript: string
   confidence: number
 }
 
-interface SpeechRecognitionResultLike {
+export interface SpeechRecognitionResultLike {
   isFinal: boolean
   length: number
   [index: number]: SpeechRecognitionAlternativeLike | undefined
 }
 
-interface SpeechRecognitionResultListLike {
+export interface SpeechRecognitionResultListLike {
   length: number
   [index: number]: SpeechRecognitionResultLike | undefined
 }
 
-interface SpeechRecognitionEventLike extends Event {
+export interface SpeechRecognitionEventLike extends Event {
   resultIndex: number
   results: SpeechRecognitionResultListLike
 }
 
-interface SpeechRecognitionErrorEventLike extends Event {
+export interface SpeechRecognitionErrorEventLike extends Event {
   error: string
   message?: string
 }
 
-interface SpeechRecognitionLike extends EventTarget {
+export interface SpeechRecognitionLike extends EventTarget {
   lang: string
   continuous: boolean
   interimResults: boolean
@@ -84,7 +82,7 @@ interface SpeechRecognitionLike extends EventTarget {
   abort(): void
 }
 
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
+export type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 
 declare global {
   interface Window {
@@ -106,6 +104,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
   private cachedVoices: SpeechSynthesisVoice[] = []
   private activeUtteranceId = 0
   private fallbackTimerId: number | null = null
+  private activeOnEnd: (() => void) | null = null
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -171,7 +170,6 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       if (femaleVoice) return femaleVoice
     }
 
-    // Fallback to any natural Google / Microsoft / Apple German voice
     const preferred = germanVoices.find((v) => /google|microsoft|apple/i.test(v.name))
     return preferred ?? germanVoices[0] ?? null
   }
@@ -181,6 +179,12 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       window.clearTimeout(this.fallbackTimerId)
       this.fallbackTimerId = null
     }
+  }
+
+  private flushActiveOnEnd(): void {
+    const cb = this.activeOnEnd
+    this.activeOnEnd = null
+    cb?.()
   }
 
   isSupported(): boolean {
@@ -201,8 +205,10 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       return
     }
 
-    this.activeUtteranceId += 1
-    this.clearFallbackTimer()
+    this.stop()
+
+    const utteranceId = ++this.activeUtteranceId
+    this.activeOnEnd = options.onEnd ?? null
 
     try {
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
@@ -215,11 +221,9 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       // Ignore cancel/resume quirks
     }
 
-    const utteranceId = this.activeUtteranceId
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const lang = options.lang ?? 'de-DE'
     const rate = options.rate ?? 0.9
-    // Pitch tuning: 0.80 Weber, 0.88 Brandt, 0.96 Lukas (dynamic barista), 1.0 Vogel
     const pitch =
       options.pitch ??
       (persona === 'male'
@@ -246,7 +250,7 @@ class BrowserSpeechTTSProvider implements TTSProvider {
       if (ended || utteranceId !== this.activeUtteranceId) return
       ended = true
       this.clearFallbackTimer()
-      options.onEnd?.()
+      this.flushActiveOnEnd()
     }
 
     utterance.onstart = () => {
@@ -278,19 +282,23 @@ class BrowserSpeechTTSProvider implements TTSProvider {
         // Ignore browser speechSynthesis cancel errors
       }
     }
+    this.flushActiveOnEnd()
   }
 }
 
 /* ============================================================================
- * 1B. ELEVENLABS TTS PROVIDER (eleven_flash_v2_5 + Silent Fallback)
+ * 1B. ELEVENLABS TTS PROVIDER (eleven_flash_v2_5 + Play-Start Fallback)
  * ========================================================================== */
 
 const ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5'
+const ELEVENLABS_FETCH_TIMEOUT_MS = 8000
+const ELEVENLABS_PLAY_START_TIMEOUT_MS = 3500
+
 const ELEVENLABS_VOICE_IDS: Record<VoicePersona, string> = {
-  male: 'pNInz6obpgDQGcFmaJgB', // Deep masculine voice for Herr Weber
-  male_conductor: 'ErXwobaYiN019PkySvjV', // Crisp distinct masculine voice for Herr Brandt
-  male_barista: 'yoZ06aMxZJJ28mfd3POQ', // Young dynamic masculine voice for Lukas (Café Mitte)
-  female: 'EXAVITQu4vr4xnSDxMaL', // Strict feminine voice for Frau Vogel
+  male: 'pNInz6obpgDQGcFmaJgB', // Herr Weber
+  male_conductor: 'ErXwobaYiN019PkySvjV', // Herr Brandt
+  male_barista: 'yoZ06aMxZJJ28mfd3POQ', // Lukas
+  female: 'EXAVITQu4vr4xnSDxMaL', // Frau Vogel
 }
 
 export class ElevenLabsTTSProvider implements TTSProvider {
@@ -301,6 +309,9 @@ export class ElevenLabsTTSProvider implements TTSProvider {
   private abortController: AbortController | null = null
   private activeAudio: HTMLAudioElement | null = null
   private activeObjectUrl: string | null = null
+  private fetchTimeoutId: number | null = null
+  private playStartTimeoutId: number | null = null
+  private activeOnEnd: (() => void) | null = null
 
   constructor(apiKey: string, fallback: BrowserSpeechTTSProvider) {
     this.apiKey = apiKey.trim()
@@ -313,6 +324,17 @@ export class ElevenLabsTTSProvider implements TTSProvider {
 
   isSupported(): boolean {
     return typeof window !== 'undefined' && typeof fetch === 'function' && this.apiKey.length > 0
+  }
+
+  private clearTimers(): void {
+    if (this.fetchTimeoutId !== null) {
+      window.clearTimeout(this.fetchTimeoutId)
+      this.fetchTimeoutId = null
+    }
+    if (this.playStartTimeoutId !== null) {
+      window.clearTimeout(this.playStartTimeoutId)
+      this.playStartTimeoutId = null
+    }
   }
 
   private cancelBrowserSpeechQueue(): void {
@@ -329,7 +351,6 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     if (this.activeAudio) {
       const audio = this.activeAudio
       this.activeAudio = null
-      // Detach all handlers BEFORE clearing src so cleanup never triggers a spurious MediaError/onerror
       audio.onplay = null
       audio.onended = null
       audio.onerror = null
@@ -345,6 +366,12 @@ export class ElevenLabsTTSProvider implements TTSProvider {
       URL.revokeObjectURL(this.activeObjectUrl)
       this.activeObjectUrl = null
     }
+  }
+
+  private flushActiveOnEnd(): void {
+    const cb = this.activeOnEnd
+    this.activeOnEnd = null
+    cb?.()
   }
 
   speak(text: string, options: SpeakOptions = {}): void {
@@ -363,31 +390,48 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     this.cancelBrowserSpeechQueue()
 
     const requestId = ++this.activeRequestId
+    this.activeOnEnd = options.onEnd ?? null
+
     const persona: VoicePersona = options.voicePersona ?? 'male'
     const voiceId = ELEVENLABS_VOICE_IDS[persona]
     const controller = new AbortController()
     this.abortController = controller
 
-    // Strict fallback lock: once HTTP 200 is received or playback begins, NEVER fall back to browser TTS
-    let fallbackLocked = false
+    // Only lock out browser fallback once audio playback has ACTUALLY started
+    let playbackStarted = false
+    let fallbackTriggered = false
     let finished = false
+    let timedOutFetch = false
 
     const finishOnce = () => {
       if (finished || requestId !== this.activeRequestId) return
       finished = true
+      this.clearTimers()
       this.cleanupAudio()
-      options.onEnd?.()
+      this.flushActiveOnEnd()
     }
 
-    const runFallbackBeforePlayback = () => {
-      if (fallbackLocked || finished || requestId !== this.activeRequestId) {
+    const runFallbackBeforePlaybackStart = (reason: string) => {
+      if (playbackStarted || fallbackTriggered || finished || requestId !== this.activeRequestId) {
         finishOnce()
         return
       }
-      fallbackLocked = true
+      fallbackTriggered = true
+      this.clearTimers()
       this.cleanupAudio()
-      this.fallback.speak(cleanText, options)
+      // Hand off onEnd ownership to fallback provider so it fires exactly once
+      const handoffOnEnd = this.activeOnEnd ?? undefined
+      this.activeOnEnd = null
+      console.warn(`[AudioService] ${reason} — silent fallback to browser TTS`)
+      this.fallback.speak(cleanText, { ...options, onEnd: handoffOnEnd })
     }
+
+    this.fetchTimeoutId = window.setTimeout(() => {
+      if (requestId !== this.activeRequestId || playbackStarted || finished) return
+      timedOutFetch = true
+      controller.abort()
+      runFallbackBeforePlaybackStart('ElevenLabs fetch timeout')
+    }, ELEVENLABS_FETCH_TIMEOUT_MS)
 
     void (async () => {
       try {
@@ -413,51 +457,66 @@ export class ElevenLabsTTSProvider implements TTSProvider {
           },
         )
 
-        if (requestId !== this.activeRequestId) return
+        if (requestId !== this.activeRequestId || finished || fallbackTriggered) return
 
         if (!response.ok) {
-          console.warn(
-            `[AudioService] ElevenLabs HTTP ${response.status} — silent fallback to browser TTS`,
-          )
-          runFallbackBeforePlayback()
+          runFallbackBeforePlaybackStart(`ElevenLabs HTTP ${response.status}`)
           return
         }
 
-        // HTTP 200 received: lock out browser TTS fallback permanently for this turn
-        fallbackLocked = true
-
         const audioBlob = await response.blob()
-        if (requestId !== this.activeRequestId) return
+        if (requestId !== this.activeRequestId || finished || fallbackTriggered) return
+
+        if (this.fetchTimeoutId !== null) {
+          window.clearTimeout(this.fetchTimeoutId)
+          this.fetchTimeoutId = null
+        }
 
         const objectUrl = URL.createObjectURL(audioBlob)
         const audio = new Audio(objectUrl)
         this.activeAudio = audio
         this.activeObjectUrl = objectUrl
 
-        audio.onplay = () => {
-          if (requestId !== this.activeRequestId) return
-          fallbackLocked = true
+        const markPlaybackStarted = () => {
+          if (requestId !== this.activeRequestId || playbackStarted || finished) return
+          playbackStarted = true
+          if (this.playStartTimeoutId !== null) {
+            window.clearTimeout(this.playStartTimeoutId)
+            this.playStartTimeoutId = null
+          }
           options.onStart?.()
         }
+
+        audio.onplay = markPlaybackStarted
         audio.onended = finishOnce
         audio.onerror = () => {
-          // Never fall back to browser TTS after HTTP 200 / playback start
-          finishOnce()
+          if (!playbackStarted) {
+            runFallbackBeforePlaybackStart('ElevenLabs audio element error before playback')
+          } else {
+            finishOnce()
+          }
         }
 
-        // Guarantee no browser speechSynthesis utterance is queued right before playing ElevenLabs
+        this.playStartTimeoutId = window.setTimeout(() => {
+          if (requestId !== this.activeRequestId || playbackStarted || finished) return
+          runFallbackBeforePlaybackStart('ElevenLabs playback start timeout')
+        }, ELEVENLABS_PLAY_START_TIMEOUT_MS)
+
         this.cancelBrowserSpeechQueue()
         await audio.play()
+        markPlaybackStarted()
       } catch (err) {
-        if (controller.signal.aborted || requestId !== this.activeRequestId) {
+        if (requestId !== this.activeRequestId || finished || fallbackTriggered) {
           return
         }
-        if (!fallbackLocked) {
-          console.warn(
-            '[AudioService] ElevenLabs fetch failed before playback — silent fallback to browser TTS',
-            err,
+        if (controller.signal.aborted && !timedOutFetch) {
+          finishOnce()
+          return
+        }
+        if (!playbackStarted) {
+          runFallbackBeforePlaybackStart(
+            `ElevenLabs failed before audio.play() (${err instanceof Error ? err.message : 'error'})`,
           )
-          runFallbackBeforePlayback()
         } else {
           console.warn('[AudioService] ElevenLabs audio playback interrupted:', err)
           finishOnce()
@@ -468,6 +527,7 @@ export class ElevenLabsTTSProvider implements TTSProvider {
 
   stop(): void {
     this.activeRequestId += 1
+    this.clearTimers()
     if (this.abortController) {
       this.abortController.abort()
       this.abortController = null
@@ -475,17 +535,19 @@ export class ElevenLabsTTSProvider implements TTSProvider {
     this.cleanupAudio()
     this.fallback.stop()
     this.cancelBrowserSpeechQueue()
+    this.flushActiveOnEnd()
   }
 }
 
 /* ============================================================================
- * 2. PROCEDURAL STATION AMBIENCE (Web Audio API + Bullet-Time Low-Pass)
+ * 2. PROCEDURAL STATION AMBIENCE (Web Audio API + Bullet-Time + Mic Ducking)
  * ========================================================================== */
 
 const NORMAL_FILTER_HZ = 2900
 const BULLET_TIME_FILTER_HZ = 230
 const NORMAL_MASTER_GAIN = 0.14
 const BULLET_TIME_MASTER_GAIN = 0.1
+const MIC_DUCKED_GAIN = 0.0001
 
 class StationAmbienceEngine {
   private ctx: AudioContext | null = null
@@ -495,14 +557,28 @@ class StationAmbienceEngine {
   private stoppableSources: Array<{ stop: (when?: number) => void }> = []
   private isRunning = false
   private isBulletTime = false
+  private isMicDucked = false
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return null
 
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null
+      this.isRunning = false
+      this.masterGain = null
+      this.bulletTimeFilter = null
+      this.activeNodes = []
+      this.stoppableSources = []
+    }
+
     if (!this.ctx) {
-      this.ctx = new AudioCtx()
+      try {
+        this.ctx = new AudioCtx()
+      } catch {
+        return null
+      }
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {
@@ -510,6 +586,23 @@ class StationAmbienceEngine {
       })
     }
     return this.ctx
+  }
+
+  private getTargetGain(): number {
+    if (this.isMicDucked) return MIC_DUCKED_GAIN
+    return this.isBulletTime ? BULLET_TIME_MASTER_GAIN : NORMAL_MASTER_GAIN
+  }
+
+  private applyGainRamp(durationSeconds: number): void {
+    if (!this.isRunning || !this.ctx || !this.masterGain || this.ctx.state === 'closed') return
+    const now = this.ctx.currentTime
+    try {
+      this.masterGain.gain.cancelScheduledValues(now)
+      this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now)
+      this.masterGain.gain.linearRampToValueAtTime(this.getTargetGain(), now + durationSeconds)
+    } catch {
+      // Ignore audio param errors
+    }
   }
 
   private createStationNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -547,6 +640,7 @@ class StationAmbienceEngine {
         void ctx.resume().catch(() => {})
       }
       this.setBulletTime(false)
+      this.applyGainRamp(0.2)
       return
     }
 
@@ -559,7 +653,10 @@ class StationAmbienceEngine {
 
     const masterGain = ctx.createGain()
     masterGain.gain.setValueAtTime(0.0001, now)
-    masterGain.gain.linearRampToValueAtTime(NORMAL_MASTER_GAIN, now + 0.7)
+    masterGain.gain.linearRampToValueAtTime(
+      this.isMicDucked ? MIC_DUCKED_GAIN : NORMAL_MASTER_GAIN,
+      now + 0.7,
+    )
 
     bulletFilter.connect(masterGain)
     masterGain.connect(ctx.destination)
@@ -629,10 +726,17 @@ class StationAmbienceEngine {
     this.isBulletTime = false
   }
 
+  setMicDucking(active: boolean): void {
+    if (this.isMicDucked === active) return
+    this.isMicDucked = active
+    this.applyGainRamp(active ? 0.05 : 0.25)
+  }
+
   setBulletTime(active: boolean): void {
     if (!this.isRunning || !this.ctx || !this.bulletTimeFilter || !this.masterGain) {
       return
     }
+    if (this.ctx.state === 'closed') return
     if (this.isBulletTime === active) return
     this.isBulletTime = active
 
@@ -650,12 +754,7 @@ class StationAmbienceEngine {
     this.bulletTimeFilter.Q.setValueAtTime(this.bulletTimeFilter.Q.value, now)
     this.bulletTimeFilter.Q.linearRampToValueAtTime(active ? 2.4 : 0.75, now + rampDuration)
 
-    this.masterGain.gain.cancelScheduledValues(now)
-    this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now)
-    this.masterGain.gain.linearRampToValueAtTime(
-      active ? BULLET_TIME_MASTER_GAIN : NORMAL_MASTER_GAIN,
-      now + rampDuration,
-    )
+    this.applyGainRamp(rampDuration)
   }
 
   stop(): void {
@@ -669,13 +768,14 @@ class StationAmbienceEngine {
     try {
       this.masterGain.gain.cancelScheduledValues(now)
       this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now)
-      this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.25)
+      this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.2)
     } catch {
       // Ignore gain scheduling errors on closed context
     }
 
     this.isRunning = false
     this.isBulletTime = false
+    this.isMicDucked = false
     this.bulletTimeFilter = null
     this.masterGain = null
     this.activeNodes = []
@@ -696,67 +796,75 @@ class StationAmbienceEngine {
           // Already disconnected
         }
       }
-    }, 300)
+    }, 250)
   }
 }
 
 /* ============================================================================
- * 3. TAP-TO-TALK SPEECH RECOGNITION (Web Speech API de-DE, Android-hardened)
+ * 3. STRICT TAP-TO-TALK SPEECH RECOGNITION FSM (idle|starting|listening|stopping)
  * ========================================================================== */
 
+const START_INIT_TIMEOUT_MS = 4000
 const STOP_SAFETY_TIMEOUT_MS = 1500
 const POST_MIC_TTS_COOLDOWN_MS = 250
 
-class TapToTalkEngine {
+export interface TapToTalkHooks {
+  onMicBusyChange?: (busy: boolean) => void
+  getConstructor?: () => SpeechRecognitionConstructor | null
+}
+
+export class TapToTalkEngine {
   private recognition: SpeechRecognitionLike | null = null
-  private isListening = false
+  private state: MicState = 'idle'
   private shouldEmitResult = false
   private hasEmittedFinal = false
   private latestTranscript = ''
   private callbacks: PushToTalkCallbacks = {}
+  private startInitTimerId: number | null = null
   private stopSafetyTimerId: number | null = null
   private lastMicStoppedAt = 0
+  private sessionId = 0
+  private readonly hooks: TapToTalkHooks
+
+  constructor(hooks: TapToTalkHooks = {}) {
+    this.hooks = hooks
+  }
 
   private getConstructor(): SpeechRecognitionConstructor | null {
+    if (this.hooks.getConstructor) {
+      return this.hooks.getConstructor()
+    }
     if (typeof window === 'undefined') return null
     return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null
   }
 
-  private clearStopSafetyTimer(): void {
+  private clearTimers(): void {
+    if (this.startInitTimerId !== null) {
+      window.clearTimeout(this.startInitTimerId)
+      this.startInitTimerId = null
+    }
     if (this.stopSafetyTimerId !== null) {
       window.clearTimeout(this.stopSafetyTimerId)
       this.stopSafetyTimerId = null
     }
   }
 
-  private finalizeSession(emitResult: boolean): void {
-    this.clearStopSafetyTimer()
-    this.lastMicStoppedAt = Date.now()
-    this.isListening = false
-    this.recognition = null
-    sfxService.setMicActive(false)
-    this.callbacks.onListeningChange?.(false)
-
-    if (emitResult && this.shouldEmitResult && !this.hasEmittedFinal) {
-      this.hasEmittedFinal = true
-      this.shouldEmitResult = false
-      const transcriptToSend = this.latestTranscript.trim()
-      this.latestTranscript = ''
-      this.callbacks.onFinalResult?.(transcriptToSend)
-    } else {
-      this.shouldEmitResult = false
-      this.latestTranscript = ''
+  private setState(nextState: MicState): void {
+    const prevBusy = this.state !== 'idle'
+    const nextBusy = nextState !== 'idle'
+    this.state = nextState
+    if (prevBusy !== nextBusy) {
+      this.hooks.onMicBusyChange?.(nextBusy)
     }
+    this.callbacks.onStateChange?.(nextState)
+    this.callbacks.onListeningChange?.(nextState === 'starting' || nextState === 'listening')
   }
 
-  private sessionId = 0
-
   private abortExistingRecognition(): void {
-    this.clearStopSafetyTimer()
+    this.clearTimers()
     if (this.recognition) {
       const old = this.recognition
       this.recognition = null
-      // Detach handlers BEFORE aborting so stale Android events never mutate the next session
       old.onstart = null
       old.onresult = null
       old.onerror = null
@@ -769,6 +877,38 @@ class TapToTalkEngine {
     }
   }
 
+  private finalizeSession(emitResult: boolean): void {
+    this.clearTimers()
+    if (this.recognition) {
+      this.recognition.onstart = null
+      this.recognition.onresult = null
+      this.recognition.onerror = null
+      this.recognition.onend = null
+      this.recognition = null
+    }
+    this.lastMicStoppedAt = Date.now()
+    const callbacksSnapshot = this.callbacks
+    const shouldEmit = emitResult && this.shouldEmitResult && !this.hasEmittedFinal
+    const transcriptToSend = this.latestTranscript.trim()
+
+    if (shouldEmit) {
+      this.hasEmittedFinal = true
+    }
+    this.shouldEmitResult = false
+    this.latestTranscript = ''
+
+    // Transition to idle releases micActive / ambience ducking ONLY HERE (on actual onend or watchdog)
+    this.setState('idle')
+
+    if (shouldEmit) {
+      callbacksSnapshot.onFinalResult?.(transcriptToSend)
+    }
+  }
+
+  getState(): MicState {
+    return this.state
+  }
+
   isSupported(): boolean {
     return this.getConstructor() !== null
   }
@@ -779,8 +919,14 @@ class TapToTalkEngine {
   }
 
   start(callbacks: PushToTalkCallbacks): boolean {
+    // Strict FSM guard: forbid starting a new recognition while not strictly idle
+    if (this.state !== 'idle') {
+      return false
+    }
+
     const RecognitionCtor = this.getConstructor()
     if (!RecognitionCtor) {
+      callbacks.onStateChange?.('idle')
       callbacks.onListeningChange?.(false)
       callbacks.onError?.(
         'Reconnaissance vocale non supportée sur ce navigateur. Basculez en Mode Furtif.',
@@ -788,30 +934,39 @@ class TapToTalkEngine {
       return false
     }
 
-    // Always hard-abort any previous SpeechRecognition instance before instantiating a brand-new one
-    this.abortExistingRecognition()
-    this.isListening = false
     const currentSessionId = ++this.sessionId
-
-    // Suspend SFX immediately so Android microphone never picks up UI/tension sounds
-    sfxService.setMicActive(true)
-
     this.callbacks = callbacks
     this.latestTranscript = ''
     this.shouldEmitResult = true
     this.hasEmittedFinal = false
 
-    const recognition = new RecognitionCtor()
-    recognition.lang = 'de-DE'
-    recognition.continuous = true
-    recognition.interimResults = true
-    recognition.maxAlternatives = 1
+    let recognition: SpeechRecognitionLike
+    try {
+      recognition = new RecognitionCtor()
+      recognition.lang = 'de-DE'
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.maxAlternatives = 1
+    } catch {
+      this.shouldEmitResult = false
+      this.callbacks.onStateChange?.('idle')
+      this.callbacks.onListeningChange?.(false)
+      this.callbacks.onError?.('Impossible d’initialiser le micro. Basculez en Mode Furtif.')
+      return false
+    }
+
+    this.recognition = recognition
+    this.setState('starting')
 
     recognition.onstart = () => {
       if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
-      this.isListening = true
-      sfxService.setMicActive(true)
-      this.callbacks.onListeningChange?.(true)
+      if (this.startInitTimerId !== null) {
+        window.clearTimeout(this.startInitTimerId)
+        this.startInitTimerId = null
+      }
+      if (this.state === 'starting') {
+        this.setState('listening')
+      }
     }
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
@@ -846,11 +1001,6 @@ class TapToTalkEngine {
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
       if (this.sessionId !== currentSessionId || this.recognition !== recognition) return
 
-      this.lastMicStoppedAt = Date.now()
-      this.isListening = false
-      sfxService.setMicActive(false)
-      this.callbacks.onListeningChange?.(false)
-
       if (event.error === 'aborted') {
         return
       }
@@ -880,38 +1030,45 @@ class TapToTalkEngine {
       this.finalizeSession(true)
     }
 
-    this.recognition = recognition
+    this.startInitTimerId = window.setTimeout(() => {
+      if (this.sessionId !== currentSessionId || this.state !== 'starting') return
+      this.shouldEmitResult = false
+      this.abortExistingRecognition()
+      this.setState('idle')
+      this.callbacks.onError?.('Le micro met trop de temps à démarrer. Réessayez.')
+    }, START_INIT_TIMEOUT_MS)
 
     try {
       recognition.start()
-      this.isListening = true
-      this.callbacks.onListeningChange?.(true)
       return true
     } catch {
-      this.abortExistingRecognition()
-      this.isListening = false
       this.shouldEmitResult = false
-      sfxService.setMicActive(false)
-      this.callbacks.onListeningChange?.(false)
+      this.abortExistingRecognition()
+      this.setState('idle')
       this.callbacks.onError?.('Impossible de démarrer le micro. Réessayez.')
       return false
     }
   }
 
   stop(): void {
-    this.lastMicStoppedAt = Date.now()
-    this.isListening = false
-    sfxService.setMicActive(false)
-    this.callbacks.onListeningChange?.(false)
-
-    if (!this.recognition) {
-      if (this.shouldEmitResult && !this.hasEmittedFinal && this.latestTranscript.trim()) {
-        this.finalizeSession(true)
-      }
+    // Only transition to stopping from starting or listening; ignore duplicate taps while stopping/idle
+    if (this.state !== 'starting' && this.state !== 'listening') {
       return
     }
 
-    this.clearStopSafetyTimer()
+    if (this.startInitTimerId !== null) {
+      window.clearTimeout(this.startInitTimerId)
+      this.startInitTimerId = null
+    }
+
+    // Move to 'stopping' while KEEPING micBusy (SFX + ambience muted) active until actual onend!
+    this.setState('stopping')
+
+    if (!this.recognition) {
+      this.finalizeSession(true)
+      return
+    }
+
     const currentRecognition = this.recognition
     const currentSessionId = this.sessionId
 
@@ -936,11 +1093,8 @@ class TapToTalkEngine {
     this.shouldEmitResult = false
     this.hasEmittedFinal = false
     this.latestTranscript = ''
-    sfxService.setMicActive(false)
-
-    if (this.isListening) {
-      this.isListening = false
-      this.callbacks.onListeningChange?.(false)
+    if (this.state !== 'idle') {
+      this.setState('idle')
     }
   }
 }
@@ -953,7 +1107,13 @@ const browserTTSProvider = new BrowserSpeechTTSProvider()
 const elevenLabsTTSProvider = new ElevenLabsTTSProvider('', browserTTSProvider)
 let ttsProvider: TTSProvider = browserTTSProvider
 const ambienceEngine = new StationAmbienceEngine()
-const tapToTalkEngine = new TapToTalkEngine()
+const tapToTalkEngine = new TapToTalkEngine({
+  onMicBusyChange: (busy) => {
+    sfxService.setMicActive(busy)
+    ambienceEngine.setMicDucking(busy)
+  },
+})
+
 let pendingSpeakTimerId: number | null = null
 let speakGenerationId = 0
 let lastSpokenKey = ''
@@ -968,43 +1128,45 @@ function clearPendingSpeakTimer(): void {
 }
 
 export const audioService = {
-  /** Swap TTS implementation directly if needed. */
   setTTSProvider(provider: TTSProvider): void {
+    if (ttsProvider === provider) return
     speakGenerationId += 1
     clearPendingSpeakTimer()
     ttsProvider.stop()
     ttsProvider = provider
   },
 
-  /** Enable ElevenLabs realistic voice when an API key is provided, or fall back to browser TTS. */
   setElevenLabsApiKey(apiKey: string): void {
     const trimmed = apiKey.trim()
     elevenLabsTTSProvider.setApiKey(trimmed)
-    ttsProvider = trimmed ? elevenLabsTTSProvider : browserTTSProvider
+    const nextProvider: TTSProvider = trimmed ? elevenLabsTTSProvider : browserTTSProvider
+    if (nextProvider !== ttsProvider) {
+      speakGenerationId += 1
+      clearPendingSpeakTimer()
+      ttsProvider.stop()
+      ttsProvider = nextProvider
+    }
   },
 
-  /** Start/resume night train station procedural ambience (call synchronously on user click). */
   startStationAmbience(): void {
     ambienceEngine.start()
   },
 
-  /** Engage or release the Bullet-Time low-pass "underwater" filter. */
   setBulletTimeFilter(active: boolean): void {
     ambienceEngine.setBulletTime(active)
   },
 
-  /** Fade out and stop station ambience. */
   stopStationAmbience(): void {
     ambienceEngine.stop()
   },
 
-  /**
-   * Speak German text via active TTS provider (ElevenLabs flash v2.5 with silent browser fallback).
-   * - Deduplicates accidental double triggers within 350ms via generationId + lastSpokenKey.
-   * - If `options.immediate` is true (direct click handler), executes synchronously.
-   * - Otherwise respects a 250ms post-mic cooldown so Android releases microphone audio focus first.
-   */
+  /** Strictly blocked while microphone FSM is not `idle` (prevents Android audio/STT collisions). */
   speakGerman(text: string, options: SpeakOptions = {}): void {
+    if (tapToTalkEngine.getState() !== 'idle') {
+      options.onEnd?.()
+      return
+    }
+
     const cleanText = text.trim()
     if (!cleanText) {
       options.onEnd?.()
@@ -1015,6 +1177,7 @@ export const audioService = {
     const spokenKey = `${persona}::${cleanText}`
     const now = Date.now()
     if (spokenKey === lastSpokenKey && now - lastSpokenAt < DUPLICATE_SPEAK_WINDOW_MS) {
+      options.onEnd?.()
       return
     }
     lastSpokenKey = spokenKey
@@ -1050,7 +1213,10 @@ export const audioService = {
     if (remainingCooldown > 0) {
       pendingSpeakTimerId = window.setTimeout(() => {
         pendingSpeakTimerId = null
-        if (generationId !== speakGenerationId) return
+        if (generationId !== speakGenerationId || tapToTalkEngine.getState() !== 'idle') {
+          options.onEnd?.()
+          return
+        }
         ttsProvider.speak(cleanText, mergedOptions)
       }, remainingCooldown)
       return
@@ -1059,7 +1225,6 @@ export const audioService = {
     ttsProvider.speak(cleanText, mergedOptions)
   },
 
-  /** Stop any active TTS playback immediately. */
   stopSpeaking(): void {
     speakGenerationId += 1
     lastSpokenKey = ''
@@ -1067,13 +1232,18 @@ export const audioService = {
     ttsProvider.stop()
   },
 
-  /** Check whether browser Tap-to-Talk SpeechRecognition is available. */
+  getMicState(): MicState {
+    return tapToTalkEngine.getState()
+  },
+
   isPushToTalkSupported(): boolean {
     return tapToTalkEngine.isSupported()
   },
 
-  /** Begin listening in de-DE (1st tap on APPUYER POUR PARLER). */
   startPushToTalk(callbacks: PushToTalkCallbacks): boolean {
+    if (tapToTalkEngine.getState() !== 'idle') {
+      return false
+    }
     speakGenerationId += 1
     lastSpokenKey = ''
     clearPendingSpeakTimer()
@@ -1081,23 +1251,26 @@ export const audioService = {
     return tapToTalkEngine.start(callbacks)
   },
 
-  /** Stop listening (2nd tap on APPUYER POUR ENVOYER) and deliver captured transcript. */
   stopPushToTalk(): void {
     tapToTalkEngine.stop()
   },
 
-  /** Abort listening without sending any transcript. */
   cancelPushToTalk(): void {
     tapToTalkEngine.cancel()
   },
 
-  /** Cleanly halt all audio subsystems (when leaving the Arena). */
-  stopAll(): void {
+  /** Single centralized multimedia cleanup covering ambience, TTS, SFX, mic, and pending timers. */
+  stopAllMedia(): void {
     speakGenerationId += 1
     lastSpokenKey = ''
     clearPendingSpeakTimer()
     tapToTalkEngine.cancel()
     ttsProvider.stop()
     ambienceEngine.stop()
+    sfxService.stopAllActive()
+  },
+
+  stopAll(): void {
+    this.stopAllMedia()
   },
 }

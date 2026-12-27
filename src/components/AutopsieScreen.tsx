@@ -2,12 +2,12 @@ import { ArrowRight, BookOpen, RotateCcw } from 'lucide-react'
 import { useEffect } from 'react'
 import type { SceneConfig } from '../data/scenarios'
 import { sfxService } from '../services/sfxService'
-import type { Act1JourneyState, DefeatReason, LLMTurnResponse, StoredScar } from '../types/game'
+import type { Act1JourneyState, LLMTurnResponse, RunEndReason, StoredScar } from '../types/game'
 
 interface AutopsieScreenProps {
   sceneConfig: SceneConfig
   outcome: 'victory' | 'defeat'
-  defeatReason: DefeatReason
+  endReason: RunEndReason
   finalTurn: LLMTurnResponse
   criticalScars: StoredScar[]
   totalStoredScars: number
@@ -21,10 +21,17 @@ interface AutopsieScreenProps {
   onOpenCicatrices: () => void
 }
 
+const SCENE_BILAN_LABELS = {
+  scene_1_gleis_7: '23:42 Gleis 7',
+  scene_2a_ice: '00:05 ICE 942 (2A)',
+  scene_2b_hotel: '00:15 Hôtel (2B)',
+  scene_3_cafe: '07:30 Café Mitte',
+} as const
+
 export function AutopsieScreen({
   sceneConfig,
   outcome,
-  defeatReason,
+  endReason,
   finalTurn,
   criticalScars,
   totalStoredScars,
@@ -52,22 +59,18 @@ export function AutopsieScreen({
 
   const headline = isVictory
     ? sceneConfig.victoryHeadline
-    : defeatReason === 'timeout'
+    : endReason === 'timeout'
       ? sceneConfig.defeatTimeoutHeadline
       : sceneConfig.defeatNpcHeadline
 
   const subheadline = isVictory
     ? sceneConfig.victorySubheadline
-    : defeatReason === 'timeout'
+    : endReason === 'timeout'
       ? sceneConfig.defeatTimeoutSubheadline
       : sceneConfig.defeatNpcSubheadline
 
-  const middleBranchLabel =
-    act1Journey.branchVisited === 'scene_2a_ice'
-      ? '00:05 ICE 942 (2A)'
-      : act1Journey.branchVisited === 'scene_2b_hotel'
-        ? '00:15 Hôtel (2B)'
-        : 'Nuit berlinoise'
+  const playedScenesForBilan =
+    act1Journey.playedScenes.length > 0 ? act1Journey.playedScenes : [sceneConfig.id]
 
   return (
     <main className="relative z-10 flex h-full flex-col justify-between px-5 pt-5 pb-5">
@@ -105,28 +108,36 @@ export function AutopsieScreen({
         aria-label="Cicatrices linguistiques détectées"
         className="noir-scroll my-3.5 flex-1 space-y-3 overflow-y-auto pr-0.5"
       >
-        {/* Act 1 Finale Journey Recap (shown at the end of Scene 3: Café Mitte) */}
+        {/* Act 1 Finale Journey Recap computed strictly from played scenes in this run */}
         {isScene3 && (
           <article className="noir-glass rounded-xl border border-amber-400/20 p-3.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-semibold tracking-[0.16em] text-amber-300 uppercase">
                 Parcours de la nuit · Acte 1
               </span>
-              <span className="font-mono text-[10px] text-slate-400">23:42 → 07:30</span>
+              <span className="font-mono text-[10px] text-slate-400">
+                {playedScenesForBilan.length}{' '}
+                {playedScenesForBilan.length > 1 ? 'scènes jouées' : 'scène jouée'}
+              </span>
             </div>
 
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
-              <span className="rounded-md bg-white/[0.06] px-2 py-1 text-slate-200">
-                23:42 Gleis 7
-              </span>
-              <span className="text-slate-500">→</span>
-              <span className="rounded-md bg-white/[0.06] px-2 py-1 text-sky-200">
-                {middleBranchLabel}
-              </span>
-              <span className="text-slate-500">→</span>
-              <span className="rounded-md bg-amber-400/15 px-2 py-1 font-semibold text-amber-200">
-                07:30 Café Mitte
-              </span>
+              {playedScenesForBilan.map((sceneId, index) => (
+                <span key={sceneId} className="inline-flex items-center gap-1.5">
+                  {index > 0 && <span className="text-slate-500">→</span>}
+                  <span
+                    className={`rounded-md px-2 py-1 ${
+                      sceneId === 'scene_3_cafe'
+                        ? 'bg-amber-400/15 font-semibold text-amber-200'
+                        : sceneId === 'scene_2a_ice' || sceneId === 'scene_2b_hotel'
+                          ? 'bg-white/[0.06] text-sky-200'
+                          : 'bg-white/[0.06] text-slate-200'
+                    }`}
+                  >
+                    {SCENE_BILAN_LABELS[sceneId]}
+                  </span>
+                </span>
+              ))}
             </div>
 
             <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-xs">
